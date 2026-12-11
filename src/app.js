@@ -4,7 +4,7 @@ const express = require("express");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const core = require("../public/core.js");
-const { LOGIN_RE } = require("./store.js");
+const LOGIN_RE = /^[a-z0-9][a-z0-9._-]{2,31}$/i;
 const { checkInMessage } = require("./alerts.js");
 const VERSION = require("../package.json").version;
 

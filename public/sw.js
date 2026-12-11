@@ -1,6 +1,6 @@
 /* ShiftReady service worker: caches the app shell so the phone opens offline.
    API calls are never cached; the app queues checks itself while offline. */
-const VERSION = "shiftready-v2.2.0";
+const VERSION = "shiftready-v2.2.1";
 const SHELL = ["./", "index.html", "styles.css", "fonts.css", "core.js", "api-http.js", "camera.js", "i18n.js", "app.js",
   "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png",
   "fonts/outfit-latin-500-normal.woff2", "fonts/outfit-latin-600-normal.woff2", "fonts/outfit-latin-700-normal.woff2",

@@ -1,6 +1,5 @@
 "use strict";
 /* SQLite storage for ShiftReady (Node's built-in node:sqlite, no native modules). */
-const { DatabaseSync } = require("node:sqlite");
 const path = require("node:path");
 const fs = require("node:fs");
 const crypto = require("node:crypto");
@@ -42,6 +41,7 @@ class Store {
   constructor(file, opts = {}) {
     if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
     this.file = file;
+    const { DatabaseSync } = require("node:sqlite");       // loaded only when the SQLite file is used
     this.db = new DatabaseSync(file);
     this.migrate();
     this.db.exec(SCHEMA);

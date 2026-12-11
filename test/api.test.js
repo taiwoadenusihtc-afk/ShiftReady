@@ -14,9 +14,10 @@ const C = require("../public/core.js");
 let clock = Date.parse("2026-11-18T05:00:00Z");          // 08:00 in Riyadh: day shift
 // The API tests run on SQLite, and on PostgreSQL too when TEST_DATABASE_URL names an empty test database.
 const PG_URL = process.env.TEST_DATABASE_URL;
-const KINDS = ["sqlite"].concat(PG_URL ? ["postgres"] : []);
+const KINDS = ["sqlite", "memory"].concat(PG_URL ? ["postgres"] : []);
 async function makeStore(kind) {
   if (kind === "sqlite") return new Store(":memory:");
+  if (kind === "memory") { const { MemoryStore } = require("../src/store-memory.js"); return new MemoryStore(); }
   const pg = require("pg"), c = new pg.Client({ connectionString: PG_URL });
   await c.connect();
   await c.query("DROP TABLE IF EXISTS meta, settings, users, sessions, technicians, checks, actions, audit CASCADE");

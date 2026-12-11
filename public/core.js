@@ -336,7 +336,7 @@
       const a = S[j], b = S[j + 1], k = b.t > a.t ? clamp((t - a.t) / (b.t - a.t), 0, 1) : 0;
       R[i] = a.r + (b.r - a.r) * k; G[i] = a.g + (b.g - a.g) * k; B[i] = a.b + (b.b - a.b) * k;
     }
-    if (mean(Array.from(G)) < 35) { out.why = "The image is too dark."; return out; }
+    if (mean(Array.from(G)) < 25) { out.why = "The image is too dark."; return out; }
     const L = Math.round(1.6 * fs), H = new Float64Array(N);
     for (let n = 0; n + L <= N; n++) {
       let mr = 0, mg = 0, mb = 0;

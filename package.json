@@ -1,6 +1,6 @@
 {
   "name": "shiftready",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "ShiftReady pre-shift readiness check: phone web app and API",
   "private": true,
   "main": "server.js",

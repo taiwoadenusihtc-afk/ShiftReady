@@ -2,13 +2,13 @@
 /* Alerts: e-mail (SMTP) and an optional webhook (Microsoft Teams workflow, Slack or similar).
    Both are set up by IT with environment variables; compliance chooses the e-mail recipients in Settings.
    Messages carry no scores or health readings: only who, when, the status and the action logged. */
-const nodemailer = require("nodemailer");
 
 function createAlerts(env, log) {
   const email = Boolean(env.SMTP_HOST && env.SMTP_FROM);
   const webhookUrl = env.ALERT_WEBHOOK_URL || "";
   let transport = null;
   if (email) {
+    const nodemailer = require("nodemailer");              // loaded only when e-mail is set up
     const port = parseInt(env.SMTP_PORT || "587", 10);
     transport = nodemailer.createTransport({
       host: env.SMTP_HOST, port,

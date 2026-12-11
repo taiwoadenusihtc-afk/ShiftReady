@@ -4,8 +4,11 @@
 window.SRCamera = (function () {
   "use strict";
   const st = { loading: null, stream: null, run: null, url: null };
-  const proc = document.createElement("canvas");
+  const proc = document.createElement("canvas");                 // the frame the skin colour is read from (never altered)
   const pctx = proc.getContext("2d", { willReadFrequently: true });
+  const dcv = document.createElement("canvas");                  // a copy for the face detector, brightened when dark
+  const dctx = dcv.getContext("2d", { willReadFrequently: true });
+  const PROC_W = 480, SIZES = [320, 416], THRESHOLD = 0.3, NO_FACE_SECS = 20;
 
   function b64buf(s) { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u.buffer; }
 
@@ -20,6 +23,10 @@ window.SRCamera = (function () {
       const M = window.SR_MODELS;
       [[faceapi.nets.tinyFaceDetector, M.det], [faceapi.nets.faceLandmark68Net, M.lm]]
         .forEach(([net, m]) => net.loadFromWeightMap(tf.io.decodeWeights(b64buf(m.b64), m.specs)));
+      // Warm up: the first detection on a phone compiles the GPU programs and can take seconds.
+      const w = document.createElement("canvas"); w.width = 160; w.height = 120;
+      const wx = w.getContext("2d"); wx.fillStyle = "#777"; wx.fillRect(0, 0, 160, 120);
+      for (const size of SIZES) { try { await faceapi.detectSingleFace(w, new faceapi.TinyFaceDetectorOptions({ inputSize: size, scoreThreshold: THRESHOLD })).withFaceLandmarks(); } catch (e) { /* ignore */ } }
     })();
     st.loading.catch(() => { st.loading = null; });
     return st.loading;
@@ -60,36 +67,72 @@ window.SRCamera = (function () {
     const r = roiRects(run);
     if (r) { x.lineWidth = 1; x.strokeStyle = "rgba(255,255,255,.8)"; r.forEach((q) => x.strokeRect(q[0], q[1], q[2], q[3])); }
   }
+  /** Average brightness (0-255) of the frame, from a coarse grid of pixels. */
+  function brightness(W, H) {
+    const d = pctx.getImageData(0, 0, W, H).data, step = 4 * 37; let s = 0, n = 0;
+    for (let i = 0; i < d.length; i += step) { s += d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11; n++; }
+    return n ? s / n : 0;
+  }
+  /** Copy the frame for the detector, brightened when it is dark. */
+  function detectorFrame(W, H, mean) {
+    if (dcv.width !== W || dcv.height !== H) { dcv.width = W; dcv.height = H; }
+    dctx.drawImage(proc, 0, 0);
+    if (mean < 90) {
+      const gain = Math.min(3, 110 / Math.max(mean, 10)), img = dctx.getImageData(0, 0, W, H), p = img.data;
+      for (let i = 0; i < p.length; i += 4) { p[i] = Math.min(255, p[i] * gain); p[i + 1] = Math.min(255, p[i + 1] * gain); p[i + 2] = Math.min(255, p[i + 2] * gain); }
+      dctx.putImageData(img, 0, 0);
+    }
+    return dcv;
+  }
   function frame(run, video, canvas, t) {
     const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return;
-    const W = 320, H = Math.round(320 * vh / vw);
+    const W = PROC_W, H = Math.round(PROC_W * vh / vw);
     if (proc.width !== W || proc.height !== H) { proc.width = W; proc.height = H; }
     pctx.drawImage(video, 0, 0, W, H); run.frames++;
     const rects = roiRects(run);
-    if (rects) { const c = meanRGB(rects, W, H); if (c) run.samples.push({ t, r: c[0], g: c[1], b: c[2] }); }
+    if (rects && t >= 0) { const c = meanRGB(rects, W, H); if (c) run.samples.push({ t, r: c[0], g: c[1], b: c[2] }); }
     if (run.busy) return;
     run.busy = true;
-    faceapi.detectSingleFace(proc, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 })).withFaceLandmarks().then((res) => {
+    run.mean = brightness(W, H);
+    const src = detectorFrame(W, H, run.mean), size = SIZES[run.sizeIx];
+    faceapi.detectSingleFace(src, new faceapi.TinyFaceDetectorOptions({ inputSize: size, scoreThreshold: THRESHOLD })).withFaceLandmarks().then((res) => {
       if (run.stop) return;
-      if (res) { run.lost = 0; run.lm = res.landmarks.positions; run.box = res.detection.box; run.ears.push({ t, e: earOf(run.lm) }); }
-      else if (++run.lost > 8) { run.lm = null; run.box = null; }
+      if (res) {
+        run.lost = 0; run.lm = res.landmarks.positions; run.box = res.detection.box; run.small = run.box.width < 0.2 * W;
+        if (run.firstFace === null) run.firstFace = performance.now();
+        if (t >= 0) run.ears.push({ t, e: earOf(run.lm) });
+      } else {
+        run.sizeIx = (run.sizeIx + 1) % SIZES.length;          // not found: try the other detection size next time
+        if (++run.lost > 8) { run.lm = null; run.box = null; }
+      }
       drawOverlay(canvas, run, W, H);
     }).catch(() => {}).finally(() => { run.busy = false; });
   }
+  /** What to tell the person: "dark", "far" or "". */
+  function hintOf(run) { return run.mean < 45 ? "dark" : run.lm && run.small ? "far" : !run.lm && run.mean < 55 ? "dark" : ""; }
 
-  /** Track the face for `secs` seconds. Resolves with { samples, ears, frames, mode } or null if stopped. */
+  /** Track the face for `secs` seconds. Live: the clock starts when the face is first found.
+   *  Resolves with { samples, ears, frames, mode } or null if stopped; rejects when no face appears. */
   function capture(video, canvas, mode, secs, onProgress) {
-    const run = { mode, samples: [], ears: [], lm: null, box: null, busy: false, lost: 0, frames: 0, stop: false };
+    const run = { mode, samples: [], ears: [], lm: null, box: null, busy: false, lost: 0, frames: 0, stop: false,
+      sizeIx: 0, firstFace: null, mean: 128, small: false };
     st.run = run;
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const start = performance.now(); let done = false;
       const finish = () => { if (done) return; done = true; resolve(run.stop ? null : { samples: run.samples, ears: run.ears, frames: run.frames, mode }); };
       const tick = (now, meta) => {
         if (run.stop) { finish(); return; }
         if (done) return;
-        const t = mode === "file" ? (meta && meta.mediaTime != null ? meta.mediaTime : video.currentTime) : (performance.now() - start) / 1000;
+        let t;
+        if (mode === "file") t = meta && meta.mediaTime != null ? meta.mediaTime : video.currentTime;
+        else t = run.firstFace === null ? -1 : (performance.now() - run.firstFace) / 1000;
         frame(run, video, canvas, t);
-        onProgress(Math.min(1, t / secs), !!run.lm, Math.max(0, Math.ceil(secs - t)));
+        if (mode !== "file" && run.firstFace === null && performance.now() - start > NO_FACE_SECS * 1000) {
+          done = true;
+          const e = new Error("No face was found. Hold the phone at arm's length with the face filling the oval, facing a light, and try again.");
+          e.code = "noface"; reject(e); return;
+        }
+        onProgress(Math.max(0, Math.min(1, t / secs)), !!run.lm, Math.max(0, Math.ceil(secs - Math.max(0, t))), hintOf(run));
         if (t >= secs || video.ended) { finish(); return; }
         sched();
       };

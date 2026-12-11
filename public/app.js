@@ -900,11 +900,14 @@
     $("#scanGuide").style.display = "none"; video.hidden = false; canvas.hidden = false; $("#scanbox").classList.add("scanning");
     $("#scanSrc").textContent = L(mode === "live" ? "live" : "clip");
     f.cam = true;
-    const onProg = (frac, face, left) => { const p = $("#scanProg"); if (p) p.style.width = frac * 100 + "%"; status(face ? L("faceFound", { n: left }) : L("lookFace")); };
+    const onProg = (frac, face, left, hint) => {
+      const p = $("#scanProg"); if (p) p.style.width = frac * 100 + "%";
+      status(hint === "dark" ? L("tooDark") : face && hint === "far" ? L("moveCloser", { n: left }) : face ? L("faceFound", { n: left }) : L("lookFace"));
+    };
     let res;
     try {
       res = mode === "live" ? await SRCamera.startLive(video, canvas, settings().scanSeconds, onProg) : await SRCamera.startFile(file, video, canvas, onProg);
-    } catch (e) { status(e.message); SRCamera.stop(video); f.cam = false; resetScanBox(); return; }
+    } catch (e) { status(e.code === "noface" ? L("noFace") : e.message); SRCamera.stop(video); f.cam = false; resetScanBox(); const ns = $("#noScanBox"); if (ns && e.code === "noface") ns.open = true; return; }
     SRCamera.stop(video); f.cam = false; resetScanBox();
     if (!res || S.flow !== f || f.step !== 1) return;
     const r = C.analyse(res.samples), eye = C.eyeMetrics(res.ears);
