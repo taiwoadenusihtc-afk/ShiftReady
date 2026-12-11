@@ -1,0 +1,20 @@
+{
+  "name": "shiftready",
+  "version": "2.2.0",
+  "description": "ShiftReady pre-shift readiness check: phone web app and API",
+  "private": true,
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/core.test.js test/api.test.js",
+    "backup": "node --disable-warning=ExperimentalWarning scripts/backup.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "nodemailer": "^10.6.3",
+    "pg": "^8.23.1"
+  }
+}

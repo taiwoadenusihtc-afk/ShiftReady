@@ -1,0 +1,30 @@
+# Run behind the plant's HTTPS reverse proxy (recommended), which forwards to port 8080.
+services:
+  shiftready:
+    image: shiftready:2.0.0
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"     # only the reverse proxy on this host can reach it
+    environment:
+      TRUST_PROXY: "1"            # one reverse proxy in front
+      COOKIE_SECURE: "1"          # session cookie only over HTTPS
+      SESSION_IDLE_HOURS: "12"
+      SESSION_MAX_HOURS: "24"
+      # First-start PINs. Both accounts must choose their own PIN at first sign-in.
+      INITIAL_SUPERVISOR_PIN: "${INITIAL_SUPERVISOR_PIN:-}"
+      INITIAL_COMPLIANCE_PIN: "${INITIAL_COMPLIANCE_PIN:-}"
+      PUBLIC_URL: "${PUBLIC_URL:-}"
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-587}"
+      SMTP_SECURE: "${SMTP_SECURE:-false}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASS: "${SMTP_PASS:-}"
+      SMTP_FROM: "${SMTP_FROM:-}"
+      ALERT_WEBHOOK_URL: "${ALERT_WEBHOOK_URL:-}"
+      BACKUP_HOUR: "${BACKUP_HOUR:-2}"
+      BACKUP_KEEP: "${BACKUP_KEEP:-14}"
+    volumes:
+      - shiftready-data:/data
+volumes:
+  shiftready-data:

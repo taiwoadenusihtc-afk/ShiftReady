@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16163f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ShiftReady">
+<title>ShiftReady</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="stage">
+  <div class="phone" id="app"><div class="loading">Loading ShiftReady…</div></div>
+</div>
+<div id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle"><div class="box"><h2 id="modalTitle"></h2><div id="modalBody"></div><div class="actions" id="modalActions"></div></div></div>
+<div id="toast" hidden role="status" aria-live="polite"></div>
+<div id="printArea" aria-hidden="true"></div>
+<noscript>ShiftReady needs JavaScript.</noscript>
+<script src="core.js"></script>
+<script src="api-http.js"></script>
+<script src="camera.js"></script>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
