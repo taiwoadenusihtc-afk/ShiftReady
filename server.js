@@ -12,7 +12,9 @@ const { createAlerts } = require("./src/alerts.js");
 const { createBackups } = require("./src/backups.js");
 const core = require("./public/core.js");
 
-const env = process.env;
+// Settings left as "", "none", "off", "false" or "-" count as not set (some platforms insist on a value for every variable).
+const UNSET = /^\s*(|none|off|false|-|n\/a)\s*$/i;
+const env = Object.fromEntries(Object.entries(process.env).filter(([, val]) => !UNSET.test(String(val))));
 const DATA_DIR = path.resolve(env.DATA_DIR || path.join(__dirname, "data"));
 const PORT = parseInt(env.PORT || "8080", 10);
 const HOST = env.HOST || "0.0.0.0";
