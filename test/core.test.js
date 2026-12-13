@@ -112,8 +112,33 @@ test("check without the face scan: body signals left out and the rest re-weighte
   assert.equal(c.phys, null); assert.equal(c.pulse, null); assert.equal(c.scanReason, "Camera not available");
   const w = s.weights, used = ["alert", "hyd", "heat", "mood"];
   assert.equal(c.total, Math.round(used.reduce((a, k) => a + c[k] * w[k], 0) / used.reduce((a, k) => a + w[k], 0)));
-  assert.ok(c.recommendations.some((r) => r.startsWith("No face scan")));
+  assert.ok(c.recommendations.some((r) => r.startsWith("No pulse reading")));
   assert.equal(C.recText(c.recKeys, "ar").length, c.recommendations.length);
+});
+test("finger on camera: pulse found, uncovered lens and noise refused", () => {
+  const gen = (bpm, secs, noise, cover, seed) => {
+    let a = seed; const r = () => { a = (a * 16807) % 2147483647; return a / 2147483647 - 0.5; };
+    return Array.from({ length: secs * 24 }, (_, i) => { const t = i / 24, p = Math.sin(2 * Math.PI * bpm / 60 * t);
+      return cover ? { t, r: 200 - 3 * p + noise * r(), g: 60 - 1.5 * p + noise * r(), b: 40 + noise * r() } : { t, r: 90 + noise * r(), g: 85 + noise * r(), b: 80 + noise * r() }; });
+  };
+  for (const bpm of [55, 72, 100, 140]) assert.ok(Math.abs(C.analyseFinger(gen(bpm, 10, 2, true, bpm)).pulse - bpm) <= 2, String(bpm));
+  assert.equal(C.analyseFinger(gen(72, 10, 2, false, 3)).pulse, null);
+  assert.equal(C.analyseFinger(gen(72, 5, 2, true, 3)).pulse, null);                    // too short
+  let fp = 0;
+  for (let k = 0; k < 200; k++) { let a = k + 11, d = 0; const r = () => { a = (a * 16807) % 2147483647; return a / 2147483647 - 0.5; };
+    if (C.analyseFinger(Array.from({ length: 240 }, (_, i) => { d += r() * 0.6; return { t: i / 24, r: 200 + d + 2 * r(), g: 60 + 0.4 * d + 2 * r(), b: 40 + r() }; })).pulse !== null) fp++; }
+  assert.ok(fp <= 4, `noise accepted ${fp}/200`);
+});
+test("pulse oximeter: oxygen level scored, low level means Check in", () => {
+  const base = { pvt: { mean: 320, lapses: 0, falseStarts: 0 }, answers: { urine: 2, fluids: 2, sleep: 7, stress: 2, thirst: false, headache: false, dizzy: false, cramp: false, temp: 30, rh: 30, work: 1, ppe: 0 } };
+  const ok = C.computeCheck({ ...base, scan: { src: "oximeter", pulse: 70, spo2: 98 } }, null, s);
+  assert.equal(ok.status, "good"); assert.equal(ok.spo2, 98); assert.equal(ok.phys, 100);
+  const low = C.computeCheck({ ...base, scan: { src: "oximeter", pulse: 70, spo2: 90 } }, null, s);
+  assert.equal(low.status, "crit"); assert.ok(low.recommendations[0].includes("90%"));
+  assert.notEqual(C.checkInputError({ ...base, scan: { src: "oximeter", pulse: 70, spo2: 60 } }), "");
+  assert.notEqual(C.checkInputError({ ...base, scan: { src: "finger", pulse: 70, spo2: 97 } }), "", "oxygen only from an oximeter");
+  assert.equal(C.checkInputError({ ...base, scan: { src: "oximeter", pulse: 70 } }), "", "oxygen is optional");
+  assert.equal(C.computeCheck({ ...base, scan: { src: "finger", pulse: 70, quality: "Good" } }, null, s).quality, "Good");
 });
 test("shift days and roster CSV", () => {
   assert.deepEqual(C.shiftOf(Date.parse("2026-11-18T02:00:00Z"), s), { day: "2026-11-17", shift: "night" });   // 05:00 Riyadh

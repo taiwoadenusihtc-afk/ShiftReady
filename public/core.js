@@ -21,8 +21,11 @@
   /** Minutes until a recheck is due after each action (actions not listed need no recheck). */
   const RECHECK_MINS = { "Hydrate and recheck in 30 minutes": 30, "Rest break in a cooled shelter, then recheck": 20 };
   /** Reasons a check can go ahead without the face scan. */
-  const NO_SCAN_REASONS = ["Technician declined the camera", "Camera not available", "Scan failed in the conditions"];
+  const NO_SCAN_REASONS = ["Technician declined the camera", "Camera not available", "Scan failed in the conditions", "No pulse oximeter available"];
   const SHIFTS = { day: "Day shift", night: "Night shift" };
+  /** Where a check's pulse came from. "camera" is the face scan. */
+  const SCAN_SOURCES = { finger: "Finger on camera", oximeter: "Pulse oximeter", camera: "Face scan", sim: "Simulated", none: "No pulse reading", example: "Example data" };
+  const PULSE_METHODS = ["finger", "oximeter", "face"];
   const STATUS = { good: "Ready", warn: "Caution", crit: "Check in", none: "Not taken" };
   const HEAT_BANDS = ["Below 27 C (Low)", "27 to 32 C (Caution)", "32 to 39 C (Extreme caution)",
     "39 to 51 C (Danger)", "51 C and above (Extreme danger)"];
@@ -47,6 +50,8 @@
         "30 minutes of work, then 30 minutes of rest in a cooled shelter, each hour. Work in pairs.",
         "Stop non-essential outdoor work. Essential tasks only, with continuous monitoring."],
       shiftStarts: { day: "06:00", night: "18:00" },
+      pulseMethod: "finger",
+      weatherAuto: true, siteLat: 26.96, siteLon: 49.595,          // Berri Gas Plant (Global Energy Monitor)
       alertEmails: [],
       emailOnCheckIn: true,
       consentText: "ShiftReady checks fitness for work at the start of the shift. With your agreement, the phone camera looks at your face for "
@@ -78,6 +83,9 @@
     if (typeof s.site !== "string" || !s.site.trim() || s.site.length > 80) return "Enter a site name (up to 80 characters).";
     if (typeof s.team !== "string" || !s.team.trim() || s.team.length > 80) return "Enter a team name (up to 80 characters).";
     try { new Intl.DateTimeFormat("en-GB", { timeZone: s.timezone }); } catch (e) { return "Unknown time zone."; }
+    if (!PULSE_METHODS.includes(s.pulseMethod)) return "Choose how the pulse is taken by default.";
+    if (typeof s.weatherAuto !== "boolean") return "Bad weather setting.";
+    if (!(isNum(s.siteLat) && s.siteLat >= -90 && s.siteLat <= 90 && isNum(s.siteLon) && s.siteLon >= -180 && s.siteLon <= 180)) return "The site location must be a latitude (-90 to 90) and a longitude (-180 to 180).";
     const hm = /^([01]\d|2[0-3]):[0-5]\d$/, st = s.shiftStarts || {};
     if (!hm.test(st.day || "") || !hm.test(st.night || "") || toMin(st.day) >= toMin(st.night))
       return "Shift start times must be HH:MM, with the day shift starting before the night shift.";
@@ -129,7 +137,8 @@
     const dp = scan.pulse - base.pulse;
     if (dp > 10) p += Math.min(40, (dp - 10) * 2);
     if (isNum(scan.resp)) { const dr = scan.resp - base.resp; if (dr > 4) p += Math.min(30, (dr - 4) * 5); }
-    if (isNum(scan.hrv) && scan.src !== "camera") {          // camera HRV is too rough to score
+    if (isNum(scan.spo2) && scan.spo2 < 95) p += Math.min(60, (95 - scan.spo2) * 8);   // oxygen level from a pulse oximeter
+    if (isNum(scan.hrv) && scan.src === "sim") {              // camera HRV is too rough to score
       const drop = (base.hrv - scan.hrv) / base.hrv * 100;
       if (drop > 15) p += Math.min(40, (drop - 15) * 1.2);
     }
@@ -167,21 +176,22 @@
   function band(v, s) { return v >= s.ready ? "good" : v >= s.caution ? "warn" : "crit"; }
 
   /** Weighted score and status. Heat cannot flag a person on its own. */
-  function evaluate(d, dizzy, s) {
+  function evaluate(d, dizzy, s, spo2) {
     const w = s.weights, used = AREA_KEYS.filter((k) => isNum(d[k]));      // an area not measured is left out and the rest re-weighted
     const wsum = used.reduce((acc, k) => acc + w[k], 0);
     const total = wsum > 0 ? Math.round(used.reduce((acc, k) => acc + d[k] * w[k], 0) / wsum) : 0;
     const low = PERSONAL.filter((k) => isNum(d[k]) && d[k] < 40).length;
     let status = band(total, s);
     if (low >= 1 && status === "good") status = "warn";
-    if (low >= 2 || dizzy) status = "crit";
+    if (low >= 2 || dizzy || (isNum(spo2) && spo2 < 92)) status = "crit";
     return { total, status };
   }
 
   /** Advice lines as keys with values, so each screen can show them in its own language. */
-  function recommendationKeys(d, a, hi, noScan) {
+  function recommendationKeys(d, a, hi, noScan, spo2) {
     const r = [];
     if (a.dizzy) r.push(["dizzy"]);
+    if (isNum(spo2) && spo2 < 92) r.push(["spo2low", spo2]); else if (isNum(spo2) && spo2 < 95) r.push(["spo2", spo2]);
     if (isNum(d.alert) && d.alert < 60) r.push(["alert"]);
     if (isNum(d.phys) && d.phys < 60) r.push(["phys"]);
     if (isNum(d.hyd) && d.hyd < 60) r.push(["hyd"]);
@@ -193,27 +203,31 @@
   }
   const REC_TEXT = {
     en: { dizzy: "Dizziness reported. Refer to the site clinic before any work starts.",
+      spo2low: (v) => `Oxygen level is low (${v}%). Refer to the site clinic before any work starts.`,
+      spo2: (v) => `Oxygen level is a little low (${v}%). Measure again after 5 minutes' rest; refer to the clinic if it stays below 95%.`,
       alert: "Reactions are slower than baseline. Keep off driving and critical tasks today.",
-      phys: "Pulse and breathing are above baseline. Rest in a cool place for 10 minutes, then scan again.",
+      phys: "Pulse is above the usual level. Rest in a cool place for 10 minutes, then check it again.",
       hyd: "Low on fluids. Water now, then about one cup every 15 to 20 minutes while working in the heat.",
       heat: (v) => `Heat index is ${v} C. Apply the work and rest plan on the Heat tab.`,
       stress: "High self-rated stress. Talk with the technician before the shift.",
-      noscan: "No face scan today. Ask how they feel and watch for signs of heat illness during the shift.",
+      noscan: "No pulse reading today. Ask how they feel and watch for signs of heat illness during the shift.",
       clear: "Nothing to act on. Clear to start the shift." },
     ar: { dizzy: "تم الإبلاغ عن دوخة. يجب التوجه إلى عيادة الموقع قبل بدء أي عمل.",
+      spo2low: (v) => `مستوى الأكسجين منخفض (${v}%). يجب التوجه إلى عيادة الموقع قبل بدء أي عمل.`,
+      spo2: (v) => `مستوى الأكسجين منخفض قليلاً (${v}%). أعد القياس بعد 5 دقائق من الراحة، وراجع العيادة إذا بقي أقل من 95%.`,
       alert: "سرعة الاستجابة أبطأ من المعتاد. تجنّب القيادة والمهام الحرجة اليوم.",
-      phys: "النبض والتنفس أعلى من المعتاد. استرح في مكان بارد لمدة 10 دقائق ثم أعد الفحص.",
+      phys: "النبض أعلى من المعتاد. استرح في مكان بارد لمدة 10 دقائق ثم أعد قياسه.",
       hyd: "مستوى السوائل منخفض. اشرب الماء الآن، ثم كوباً كل 15 إلى 20 دقيقة أثناء العمل في الحر.",
       heat: (v) => `مؤشر الحرارة ${v} درجة مئوية. طبّق جدول العمل والراحة المعتمد.`,
       stress: "مستوى التوتر مرتفع حسب تقييمك. تحدّث مع المشرف قبل بدء المناوبة.",
-      noscan: "لم يتم فحص الوجه اليوم. سيسألك المشرف عن حالتك ويتابع علامات الإجهاد الحراري أثناء المناوبة.",
+      noscan: "لم يُقَس النبض اليوم. سيسألك المشرف عن حالتك ويتابع علامات الإجهاد الحراري أثناء المناوبة.",
       clear: "لا يوجد ما يستدعي إجراءً. جاهز لبدء المناوبة." },
   };
   function recText(keys, lang) {
     const T = REC_TEXT[lang] || REC_TEXT.en;
     return keys.map(([k, v]) => (typeof T[k] === "function" ? T[k](v) : T[k]));
   }
-  function recommendations(d, a, hi, noScan) { return recText(recommendationKeys(d, a, hi, noScan), "en"); }
+  function recommendations(d, a, hi, noScan, spo2) { return recText(recommendationKeys(d, a, hi, noScan, spo2), "en"); }
   function suggestedAction(status, d, a) {
     if (status === "good") return "No action needed";
     if (a.dizzy) return "Refer to the site clinic";
@@ -236,9 +250,10 @@
   function checkInputError(inp) {
     const sc = inp && inp.scan, pv = inp && inp.pvt, a = inp && inp.answers;
     if (!sc || !pv || !a) return "Incomplete check.";
-    if (!["camera", "sim", "none"].includes(sc.src)) return "Unknown scan source.";
-    if (sc.src === "none") { if (!NO_SCAN_REASONS.includes(sc.reason)) return "Give a reason for checking without the face scan."; }
-    else if (!(isNum(sc.pulse) && sc.pulse >= 40 && sc.pulse <= 200)) return "Pulse out of range.";
+    if (!SCAN_SOURCES[sc.src]) return "Unknown scan source.";
+    if (sc.src === "none") { if (!NO_SCAN_REASONS.includes(sc.reason)) return "Give a reason for checking without a pulse reading."; }
+    else if (!(isNum(sc.pulse) && sc.pulse >= 30 && sc.pulse <= 220)) return "Pulse must be 30 to 220 beats a minute.";
+    if (sc.spo2 !== null && sc.spo2 !== undefined && (sc.src !== "oximeter" || !(isNum(sc.spo2) && sc.spo2 >= 70 && sc.spo2 <= 100))) return "Oxygen level must be 70 to 100%.";
     for (const k of ["resp", "hrv", "perclos", "blink"]) if (sc[k] !== null && sc[k] !== undefined && !(isNum(sc[k]) && sc[k] >= 0 && sc[k] <= 300)) return `Bad ${k}.`;
     if (!(isNum(pv.mean) && pv.mean >= 100 && pv.mean <= 3000)) return "Reaction time out of range.";
     if (!(Number.isInteger(pv.lapses) && pv.lapses >= 0 && pv.lapses <= 5)) return "Bad lapse count.";
@@ -259,20 +274,22 @@
     const base = baselineFor(tech, s);
     const sc = inp.scan, pv = inp.pvt, a = inp.answers;
     const d = areas(sc, pv, a, base, s.heatPlans), noScan = sc.src === "none";
-    const ev = evaluate(d, a.dizzy, s);
+    const spo2 = sc.src === "oximeter" && isNum(sc.spo2) ? Math.round(sc.spo2) : null;
+    const ev = evaluate(d, a.dizzy, s, spo2);
     const hi = heatIndexC(a.temp, a.rh);
     const sym = [["thirst", "strong thirst"], ["headache", "headache"], ["dizzy", "dizziness"], ["cramp", "muscle cramps"]]
       .filter(([k]) => a[k]).map((x) => x[1]);
     const num = (v) => (isNum(v) ? v : null);
     return Object.assign({}, d, {
       total: ev.total, status: ev.status, dizzy: a.dizzy, note: sym.length ? "Reported " + sym.join(", ") : "",
-      heatIndex: Math.round(hi * 10) / 10, src: sc.src, quality: noScan ? "Not scanned" : String(sc.quality || "").slice(0, 20),
+      heatIndex: Math.round(hi * 10) / 10, src: sc.src, spo2,
+      quality: noScan ? "Not scanned" : sc.src === "oximeter" ? "Pulse oximeter" : String(sc.quality || "").slice(0, 20),
       scanReason: noScan ? sc.reason : "",
       pulse: noScan ? null : num(sc.pulse), resp: noScan ? null : num(sc.resp), hrv: sc.src === "sim" ? num(sc.hrv) : null,
-      perclos: noScan ? null : num(sc.perclos), blink: noScan ? null : num(sc.blink), rtMean: Math.round(pv.mean), lapses: pv.lapses,
+      perclos: sc.src === "camera" || sc.src === "sim" ? num(sc.perclos) : null, blink: sc.src === "camera" || sc.src === "sim" ? num(sc.blink) : null, rtMean: Math.round(pv.mean), lapses: pv.lapses,
       falseStarts: pv.falseStarts, urine: a.urine, fluids: a.fluids, sleep: a.sleep, stress: a.stress,
       temp: a.temp, rh: a.rh, work: a.work, ppe: a.ppe,
-      recommendations: recommendations(d, a, hi, noScan), recKeys: recommendationKeys(d, a, hi, noScan),
+      recommendations: recommendations(d, a, hi, noScan, spo2), recKeys: recommendationKeys(d, a, hi, noScan, spo2),
     });
   }
 
@@ -387,6 +404,60 @@
     return out;
   }
 
+  /** True when a frame's mean colour looks like a fingertip over the lens: red-dominated and not black. */
+  function fingerCovered(r, g, b) { return r > 40 && r > 1.4 * g && r > 1.4 * b; }
+
+  /**
+   * Pulse from a fingertip held over the back camera (contact PPG), from mean colour samples [{t, r, g, b}].
+   * The light through the finger dims slightly with each heartbeat. Uses the red or green channel,
+   * whichever carries the clearer pulse. Refuses weak or unsteady signals rather than guessing.
+   */
+  function analyseFinger(samples) {
+    const out = { pulse: null, resp: null, quality: "Poor", snr: 0, fps: null, why: "", channel: "" };
+    const S = samples;
+    if (S.length < 60) { out.why = "The finger was not on the camera for long enough."; return out; }
+    out.fps = (S.length - 1) / Math.max(1e-6, S[S.length - 1].t - S[0].t);
+    if (out.fps < 8) { out.why = "The camera frame rate was too low."; return out; }
+    const cov = S.filter((o) => fingerCovered(o.r, o.g, o.b)).length / S.length;
+    if (cov < 0.9) { out.why = "The fingertip did not cover the camera the whole time."; return out; }
+    const fs = 30, tA = S[0].t + 0.5, tB = S[S.length - 1].t, N = Math.floor((tB - tA) * fs);
+    if (N < fs * 7) { out.why = "The finger was not on the camera for long enough."; return out; }
+    const R = new Float64Array(N), G = new Float64Array(N);
+    let j = 0;
+    for (let i = 0; i < N; i++) {
+      const t = tA + i / fs;
+      while (j < S.length - 2 && S[j + 1].t < t) j++;
+      const a = S[j], b = S[j + 1], k = b.t > a.t ? clamp((t - a.t) / (b.t - a.t), 0, 1) : 0;
+      R[i] = a.r + (b.r - a.r) * k; G[i] = a.g + (b.g - a.g) * k;
+    }
+    const pf = (x) => { const q = periodogram(x, fs, 0.75, 3, 0.01); let m = q[0]; q.forEach((o) => { if (o.p > m.p) m = o; }); return m.f; };
+    let best = null;
+    for (const [name, X] of [["red", R], ["green", G]]) {
+      const m = mean(Array.from(X));
+      if (m < 5 || m > 250) continue;                         // black or saturated: no usable signal
+      const x = Float64Array.from(X, (v) => -v / m);           // more blood = less light
+      const xf = filtfilt(filtfilt(x, biquad("hp", 0.65, fs)), biquad("lp", 3.5, fs));
+      const sp = periodogram(xf, fs, 0.75, 3, 0.01);
+      let pk = sp[0]; sp.forEach((o) => { if (o.p > pk.p) pk = o; });
+      let sig = 0, tot = 0;
+      sp.forEach((o) => { tot += o.p; if (Math.abs(o.f - pk.f) <= 0.12) sig += o.p; });
+      const snr = tot > sig ? sig / (tot - sig) : 99;
+      if (!best || snr > best.snr) best = { name, xf, f: pk.f, snr };
+    }
+    if (!best) { out.why = "The picture was too dark or too bright. Cover the lens and the flash lightly with the fingertip."; return out; }
+    out.snr = best.snr; out.channel = best.name;
+    out.quality = best.snr >= 2.5 ? "Good" : best.snr >= (N < fs * 20 ? 1.5 : 1.2) ? "Fair" : "Poor";
+    if (out.quality === "Poor") { out.why = "The pulse signal was too weak. Rest the fingertip lightly, without pressing, and keep still."; return out; }
+    if (N < fs * 20) {
+      const M = Math.round(N * 0.7), fa = pf(best.xf.subarray(0, M)), fb = pf(best.xf.subarray(N - M));
+      if (Math.abs(fa - best.f) > 0.1 || Math.abs(fb - best.f) > 0.1) {
+        out.quality = "Poor"; out.why = "The pulse reading was not steady. Keep the finger and the phone still and try again."; return out;
+      }
+    }
+    out.pulse = Math.round(best.f * 60);
+    return out;
+  }
+
   /** Eye closure (%) and blinks a minute from eye-aspect-ratio samples [{t, e}]. Approximate. */
   function eyeMetrics(E) {
     if (!E || E.length < 40 || E[E.length - 1].t - E[0].t < 15) return { perclos: null, blink: null };   // needs a 20-second scan or longer
@@ -421,6 +492,13 @@
     return new Date(key + "T12:00:00Z").toLocaleDateString("en-GB", Object.assign({ timeZone: "UTC", day: "numeric", month: "short" }, opts || {}));
   }
   function fmtTime(ms, tz) { return new Date(ms).toLocaleTimeString("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit" }); }
+  /** The highest heat index in an hourly outlook [[hour, temp, rh]]: { hour, hi, band } or null. */
+  function heatPeak(hourly) {
+    let best = null;
+    (hourly || []).forEach((r) => { const hi = heatIndexC(r[1], r[2]); if (!best || hi > best.hi) best = { hour: r[0], hi }; });
+    if (best) best.band = heatBand(best.hi).label;
+    return best;
+  }
   function toMin(hm) { const p = String(hm).split(":"); return +p[0] * 60 + +p[1]; }
   /** The shift a moment belongs to, and its shift day: a night shift keeps the date it started on. */
   function shiftOf(ms, s) {
@@ -540,7 +618,7 @@
       const due = rechecks(day).filter((r) => r.recheck.due < (data.now || Date.now())).length;
       if (due) out.push(`${due} recheck${due > 1 ? "s are" : " is"} overdue.`);
       const ns = roster(day).filter((r) => r.check && r.check.src === "none").length;
-      if (ns) out.push(`${ns} check${ns > 1 ? "s were" : " was"} done without the face scan.`);
+      if (ns) out.push(`${ns} check${ns > 1 ? "s were" : " was"} done without a pulse reading.`);
       const open = openFollowUps(day).length;
       out.push(open ? `${open} flagged technician${open > 1 ? "s have" : " has"} no action recorded.` : "Every flagged technician has an action recorded.");
       return out;
@@ -629,7 +707,7 @@
     technicians: ["id", "name", "badge", "shift", "active", "consentStatus", "consentTime", "basePulse", "baseResp", "baseRT", "created"],
     checks: ["id", "techId", "time", "day", "total", "status", "alert", "phys", "hyd", "heat", "mood", "dizzy", "note",
       "heatIndex", "src", "quality", "pulse", "resp", "perclos", "blink", "rtMean", "lapses", "falseStarts", "urine",
-      "fluids", "sleep", "stress", "temp", "rh", "work", "ppe", "shift", "recheckOf", "scanReason", "by"],
+      "fluids", "sleep", "stress", "temp", "rh", "work", "ppe", "shift", "recheckOf", "spo2", "scanReason", "by"],
     actions: ["id", "techId", "checkId", "time", "day", "action", "note", "by"],
     users: ["login", "name", "role", "active", "created"],
     audit: ["time", "user", "event", "detail"],
@@ -681,8 +759,8 @@
   }
 
   return { defaults, settingsError, heatError, heatIndexC, heatBand, physiology, alertness, hydration, heatScore, mood, areas, band,
-    evaluate, recommendations, recommendationKeys, recText, suggestedAction, shiftOf, toMin, parseCsv, rosterFromCsv,
+    evaluate, heatPeak, recommendations, recommendationKeys, recText, suggestedAction, shiftOf, toMin, parseCsv, rosterFromCsv,
     RECHECK_MINS, NO_SCAN_REASONS, SHIFTS, baselineFor, checkInputError, computeCheck, redactForSupervisor, analyse, eyeMetrics,
-    simulated, PROFILES, dayKey, addDays, dayRange, fmtDay, fmtTime, makeAnalytics, toCsv, CSV_FIELDS, exampleData,
+    simulated, PROFILES, analyseFinger, fingerCovered, SCAN_SOURCES, PULSE_METHODS, dayKey, addDays, dayRange, fmtDay, fmtTime, makeAnalytics, toCsv, CSV_FIELDS, exampleData,
     AREA_KEYS, PERSONAL, AREA_NAMES, ACTIONS, STATUS, HEAT_BANDS, clamp, isNum };
 });

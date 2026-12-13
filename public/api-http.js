@@ -75,6 +75,7 @@ window.SRApi = (function () {
     testAlert: () => call("POST", "/api/alerts/test", {}),
     backups: () => call("GET", "/api/backups"),
     backupNow: () => call("POST", "/api/backups", {}),
+    refreshWeather: () => call("POST", "/api/weather/refresh", {}),
     load: (days) => call("GET", "/api/data?days=" + days),
     saveSettings: (s) => call("PUT", "/api/settings", s),
     saveHeat: (h) => call("PUT", "/api/heat", h),

@@ -306,3 +306,36 @@ for (const kind of KINDS) test(`purge removes only records past the retention pe
   assert.equal(await store.countChecks(), 1);
   await store.close();
 });
+
+test("automatic weather: forecast parsed, saved, failures recorded, manual fallback kept", async () => {
+  const { createWeather, parseForecast, forecastUrl } = require("../src/weather.js");
+  const { MemoryStore } = require("../src/store-memory.js");
+  const now = Date.parse("2026-07-15T09:20:00Z");                     // 12:20 in Riyadh
+  const hours = Array.from({ length: 48 }, (_, i) => `2026-07-${String(15 + Math.floor(i / 24)).padStart(2, "0")}T${String(i % 24).padStart(2, "0")}:00`);
+  const answer = { current: { temperature_2m: 43.4, relative_humidity_2m: 38 },
+    hourly: { time: hours, temperature_2m: hours.map((_, i) => 30 + (i % 24) * 0.6), relative_humidity_2m: hours.map(() => 40) } };
+  const w = parseForecast(answer, now, "Asia/Riyadh");
+  assert.equal(w.siteTemp, 43.5); assert.equal(w.siteRH, 38);
+  assert.equal(w.hourly.length, 13); assert.equal(w.hourly[0][0], 12); assert.equal(w.hourly[12][0], 0);   // from the current hour, past midnight
+  assert.ok(forecastUrl(26.96, 49.595, "Asia/Riyadh", "").startsWith("https://api.open-meteo.com/v1/forecast?latitude=26.96&longitude=49.595"));
+  assert.ok(forecastUrl(26.96, 49.595, "Asia/Riyadh", "k1").includes("customer-api.open-meteo.com") && forecastUrl(1, 2, "UTC", "k1").includes("apikey=k1"));
+
+  const store = new MemoryStore();
+  let calls = 0, mode = "ok";
+  const fetchFn = async () => { calls++; if (mode === "down") throw new Error("connect ECONNREFUSED"); return { ok: true, json: async () => answer }; };
+  const wx = createWeather(store, { fetchFn, now: () => now });
+  let st = await wx.refresh();
+  assert.equal(st.error, ""); assert.equal(st.updated, now);
+  assert.equal(store.settings().siteTemp, 43.5); assert.equal(store.settings().hourly.length, 13);
+  mode = "down"; st = await wx.refresh();
+  assert.ok(st.error.includes("ECONNREFUSED")); assert.equal(st.updated, now, "the last good update is kept");
+  assert.equal(store.settings().siteTemp, 43.5, "the last good values stay in use");
+  await wx.refresh();
+  assert.equal(store.auditLog(50).filter((a) => a.event === "Weather update failed").length, 1, "a failure is logged once, not every 30 minutes");
+  store.saveSettings(Object.assign(store.settings(), { weatherAuto: false })); mode = "ok";
+  const before = calls; await wx.refresh(); assert.equal(calls, before, "switched off: no fetch");
+  await wx.refresh(true); assert.equal(calls, before + 1, "compliance can still fetch on demand");
+  assert.ok(C.settingsError(Object.assign(C.defaults(), { siteLat: 123 })));
+  const pk = C.heatPeak([[12, 44, 40], [13, 46, 35], [14, 41, 30]]);
+  assert.equal(pk.hour, 13); assert.ok(pk.hi > 50); assert.equal(pk.band, "Extreme danger");
+});

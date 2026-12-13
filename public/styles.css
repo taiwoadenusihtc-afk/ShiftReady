@@ -296,3 +296,12 @@ input[type=date]{border:1px solid var(--line);border-radius:8px;padding:8px 10px
 .help details summary{cursor:pointer;padding:2px 0}
 .help ol,.help ul{padding-inline-start:20px;margin:8px 0;display:flex;flex-direction:column;gap:6px}
 .help p{margin:8px 0}
+
+/* 2.3: pulse method tabs and finger scan */
+.seg.methods{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:4px;border-radius:12px;background:rgba(128,128,170,.14)}
+.seg.methods button{border:0;background:transparent;padding:10px 4px;border-radius:9px;font-weight:600;color:var(--ink-2);min-height:44px;font:inherit;font-weight:600}
+.seg.methods button[aria-selected=true]{background:var(--surface);color:var(--accent);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.fingerart{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.fingerart svg{width:34%;height:auto;fill:none;stroke:var(--accent);stroke-width:3;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
+.fingerart svg circle:nth-of-type(1){fill:rgba(128,128,170,.18)}
+.fingerart svg circle:nth-of-type(2){fill:#f5c518;stroke:none}

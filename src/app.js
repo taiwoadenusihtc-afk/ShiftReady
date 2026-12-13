@@ -14,7 +14,7 @@ const PIN_RE = /^\d{4,12}$/;
 
 function createApp(store, cfg) {
   cfg = Object.assign({ cookieSecure: true, idleHours: 12, maxHours: 24, trustProxy: false, now: () => Date.now(),
-    alerts: null, backups: null, log: () => {} }, cfg);
+    alerts: null, backups: null, weather: null, log: () => {} }, cfg);
   const idleMs = cfg.idleHours * 3600e3, maxMs = cfg.maxHours * 3600e3;
   const lock = new Map();      // login -> { fails, until }
   const ipFails = new Map();   // ip -> { n, since }
@@ -79,6 +79,7 @@ function createApp(store, cfg) {
     alerts: cfg.alerts ? cfg.alerts.configured : { email: false, webhook: false },
     backups: Boolean(cfg.backups),
     storage: store.kind || "sqlite",
+    weather: Boolean(cfg.weather),
   });
 
   api.get("/health", async (req, res) => res.json({ ok: true, version: VERSION }));
@@ -197,7 +198,8 @@ function createApp(store, cfg) {
       techs = techs.filter((t) => t.active);
       if (!s.supervisorSeesDetail) checks = checks.map((c) => core.redactForSupervisor(c, s));
     }
-    res.json({ settings: s, techs, checks, actions, today: to, shift: sh.shift, from, serverTime: cfg.now(), role: req.role, features: features() });
+    const weather = cfg.weather ? await cfg.weather.status() : null;
+    res.json({ settings: s, techs, checks, actions, today: to, shift: sh.shift, from, serverTime: cfg.now(), role: req.role, features: features(), weather });
   });
 
   api.put("/settings", need("compliance"), async (req, res) => {
@@ -211,7 +213,19 @@ function createApp(store, cfg) {
     if (err) return bad(res, err);
     await store.saveSettings(next);
     await store.audit(who(req), "Settings changed", diffKeys(cur, next));
+    if (cfg.weather && next.weatherAuto && (!cur.weatherAuto || cur.siteLat !== next.siteLat || cur.siteLon !== next.siteLon || cur.timezone !== next.timezone)) {
+      await cfg.weather.refresh(true);                       // new location or just switched on: fetch straight away
+      return res.json({ settings: await settings() });
+    }
     res.json({ settings: next });
+  });
+
+  api.post("/weather/refresh", need(), async (req, res) => {
+    if (!cfg.weather) return bad(res, "Automatic weather is not available on this server.");
+    const comp = req.role === "compliance", cur = await cfg.weather.status();
+    // supervisors: at most one fetch every 10 minutes while the weather is working
+    const st = !comp && cur.updated && !cur.error && Date.now() - cur.updated < 10 * 60e3 ? cur : await cfg.weather.refresh(comp);
+    res.json({ weather: st, settings: await settings() });
   });
 
   api.put("/heat", need(), async (req, res) => {
@@ -322,11 +336,12 @@ function createApp(store, cfg) {
       await tx.insertCheck(c, b.clientId);
       if (action) await tx.insertAction(action);
       if (b.saveBaseline === true && c.src !== "none") {
-        if (c.src === "camera") { tech.basePulse = c.pulse; if (core.isNum(c.resp)) tech.baseResp = c.resp; }
+        if (["camera", "finger", "oximeter"].includes(c.src)) tech.basePulse = c.pulse;
+        if (c.src === "camera" && core.isNum(c.resp)) tech.baseResp = c.resp;
         tech.baseRT = c.rtMean;
         await tx.putTech(tech);
       }
-      await tx.audit(who(req), recheckOf ? "Recheck saved" : "Check saved", `${tech.name}: ${c.total}, ${core.STATUS[c.status]}${c.src === "none" ? ", no face scan" : ""}${time < now - 60e3 ? " (saved offline)" : ""}`);
+      await tx.audit(who(req), recheckOf ? "Recheck saved" : "Check saved", `${tech.name}: ${c.total}, ${core.STATUS[c.status]}${c.src === "none" ? ", no pulse reading" : ", pulse by " + (core.SCAN_SOURCES[c.src] || c.src).toLowerCase()}${time < now - 60e3 ? " (saved offline)" : ""}`);
       if (action) await tx.audit(who(req), "Action logged", `${tech.name}: ${action.action}`);
       if (b.saveBaseline === true && c.src !== "none") await tx.audit(who(req), "Baseline saved", tech.name);
     });

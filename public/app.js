@@ -47,6 +47,19 @@
     const c = 2 * Math.PI * 56;
     return `<div class="ring${size < 100 ? " sm" : ""}" style="width:${size}px;height:${size}px"><svg viewBox="0 0 132 132" width="${size}" height="${size}" aria-hidden="true"><circle cx="66" cy="66" r="56" fill="none" stroke="rgba(128,128,170,.25)" stroke-width="10"/><circle cx="66" cy="66" r="56" fill="none" stroke="${color}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${c * Math.max(0, Math.min(100, pct)) / 100} ${c}"/></svg><div class="v"><span class="big num">${label}</span></div></div>`;
   };
+  /** The coming hours' heat peak as a sentence, or "" below the Caution band. */
+  const weatherFresh = () => { const w = S.data.weather; return !!(w && w.auto && w.updated && Date.now() - w.updated < 3 * 3600e3); };
+  const peakLine = () => {
+    if (!weatherFresh()) return "";                       // only a real, recent forecast (not the sample outlook)
+    const pk = C.heatPeak(settings().hourly); if (!pk || pk.hi < 27) return "";
+    return `Heat index forecast peaks at ${Math.round(pk.hi)} C around ${String(pk.hour).padStart(2, "0")}:00 (${pk.band}).`;
+  };
+  const weatherLine = () => {
+    const w = S.data.weather;
+    if (!w || !w.auto) return "Conditions entered by hand.";
+    if (w.error && !w.updated) return `Automatic weather is not working yet: ${w.error}.`;
+    return `Live weather from Open-Meteo, updated ${w.updated ? fmtTime(w.updated) : "–"}${weatherFresh() ? "" : ", may be out of date"}${w.error ? ` (last try failed: ${w.error})` : ""}.`;
+  };
   const consentLabel = (t) => (!t.consent ? "Camera consent not recorded" : t.consent.status === "given" ? "Camera consent given" : "Declined the camera");
   const recheckLabel = (rc) => (rc.due <= Date.now() ? `Recheck overdue since ${fmtTime(rc.due)}` : `Recheck due ${fmtTime(rc.due)}`);
 
@@ -342,6 +355,7 @@
       <div class="hero">${ring(pct, "var(--nav-accent)", 92, pct + "%")}
       <div style="display:flex;flex-direction:column;gap:10px"><div><p class="label">${esc(settings().team)} · ${shiftName(sh)}</p><h2>Ready for work</h2></div>
       <div class="stat"><div><b class="num">${st.good}</b><span class="tiny">Ready</span></div><div><b class="num">${st.warn}</b><span class="tiny">Caution</span></div><div><b class="num">${st.crit}</b><span class="tiny">Check in</span></div><div><b class="num">${st.none}</b><span class="tiny">Not taken</span></div></div></div></div>
+      ${peakLine() ? `<button class="banner ${C.heatPeak(settings().hourly).hi >= 39 ? "warn" : "info"}" data-act="tab" data-tab="heat" style="border:0;text-align:left;cursor:pointer"><span>${esc(peakLine())}&nbsp;Open Heat.</span></button>` : ""}
       ${due.length ? `<button class="banner info" data-act="tab" data-tab="actions" style="border:0;text-align:left;cursor:pointer"><b>${due.length} recheck${due.length > 1 ? "s" : ""} to do.</b>&nbsp;${esc(recheckLabel(due[0].recheck))} for ${esc(due[0].tech.name)}.</button>` : ""}
       ${open ? `<button class="banner warn" data-act="tab" data-tab="actions" style="border:0;text-align:left;cursor:pointer"><b>${open} flagged ${open > 1 ? "technicians need" : "technician needs"} an action.</b>&nbsp;Open Actions.</button>` : ""}
       ${st.none ? `<button class="btn primary block" data-act="tab" data-tab="check">Check the next technician (${st.none} to go)</button>` : ""}
@@ -367,13 +381,18 @@
 
   VIEWS.heat = () => {
     const s = settings();
+    const w = S.data.weather, auto = !!(w && w.auto);
     return `<div class="hero" id="heatHero"></div>
+      <div class="card"><div class="row between"><span class="small">${esc(weatherLine())}</span>${auto ? '<button class="btn sm" data-act="refreshWeather">Update now</button>' : ""}</div>
+        ${peakLine() ? `<p class="small" style="font-weight:600">${esc(peakLine())}</p>` : ""}
+        ${auto ? '<p class="tiny">Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0). Forecasts can be wrong: use a site thermometer when in doubt.</p>' : ""}</div>
       <div class="card"><h3>Conditions now</h3><div class="two">
         <div class="field"><label for="hT">Air temperature (C)</label><input type="number" id="hT" min="10" max="60" step="0.5" value="${s.siteTemp}"></div>
         <div class="field"><label for="hR">Humidity (%)</label><input type="number" id="hR" min="1" max="100" step="1" value="${s.siteRH}"></div></div>
-        <button class="btn block" data-act="saveConditions">Use these for today's checks</button></div>
+        <button class="btn block" data-act="saveConditions">Use these for today's checks</button>
+        ${auto ? '<p class="tiny">Typed values are replaced at the next automatic update (every 30 minutes). Compliance can turn automatic weather off in Settings.</p>' : ""}</div>
       <div class="card"><h3>Work and rest plan</h3><p id="heatPlan"></p><p class="tiny">Set by compliance from the plant heat stress procedure.</p></div>
-      <div class="card"><h3>Shift outlook, heat index (C)</h3><div id="heatBars">${heatBars(s.hourly)}</div>
+      <div class="card"><h3>Next hours, heat index (C)</h3><div id="heatBars">${heatBars(s.hourly)}</div>
         <details><summary>Edit the hourly forecast</summary><div class="tablewrap"><table id="hourly"><tr><th>Hour</th><th>Air (C)</th><th>Humidity (%)</th><th class="n">Heat index</th></tr>
         ${s.hourly.map((r, i) => `<tr><td>${String(r[0]).padStart(2, "0")}:00</td><td><input type="number" data-h="${i}" data-c="1" value="${r[1]}" min="10" max="60" step="0.5" aria-label="Air temperature at ${r[0]}:00"></td><td><input type="number" data-h="${i}" data-c="2" value="${r[2]}" min="1" max="100" aria-label="Humidity at ${r[0]}:00"></td><td class="n num">${Math.round(C.heatIndexC(r[1], r[2]))}</td></tr>`).join("")}
         </table></div><button class="btn block" data-act="saveOutlook" style="margin-top:8px">Save forecast</button></details></div>`;
@@ -561,12 +580,17 @@
         <label class="toggle" for="sDetail">Show scores and area detail to contractor supervisors<input type="checkbox" id="sDetail" ${s.supervisorSeesDetail ? "checked" : ""}></label>
         <label class="toggle" for="sAlert">Show the supervisor a warning on a Check in result<input type="checkbox" id="sAlert" ${s.alertOnCheckIn ? "checked" : ""}></label>
         <div class="two"><div class="field"><label for="sKeep">Keep checks and actions for</label><select id="sKeep">${[[30, "30 days"], [90, "90 days"], [365, "1 year"], [1095, "3 years"]].map(([v, l]) => `<option value="${v}" ${s.retentionDays === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>${num("sScan", "Scan length (seconds)", s.scanSeconds, 10, 60, 5)}</div>
-        <p class="tiny">A 10-second scan measures pulse only; breathing, eye closure and blink rate need 20 seconds or more.</p>
+        <div class="field"><label for="sPulse">Default way to take the pulse</label><select id="sPulse">${[["finger", "Finger on the phone camera (recommended)"], ["oximeter", "Pulse oximeter, typed in"], ["face", "Face scan (experimental)"]].map(([v, l]) => `<option value="${v}" ${s.pulseMethod === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <p class="tiny">The supervisor can switch method during a check. A 10-second face scan measures pulse only; breathing, eye closure and blink rate need 20 seconds or more.</p>
         <h3>Site and shifts</h3>
         <div class="two"><div class="field"><label for="sSite">Site</label><input type="text" id="sSite" maxlength="80" value="${esc(s.site)}"></div><div class="field"><label for="sTeam">Team</label><input type="text" id="sTeam" maxlength="80" value="${esc(s.team)}"></div></div>
         <div class="two"><div class="field"><label for="sDay">Day shift starts</label><input type="time" id="sDay" value="${esc(s.shiftStarts.day)}"></div><div class="field"><label for="sNight">Night shift starts</label><input type="time" id="sNight" value="${esc(s.shiftStarts.night)}"></div></div>
         <div class="field"><label for="sTz">Time zone</label><input type="text" id="sTz" value="${esc(s.timezone)}"></div>
         <p class="tiny">A night-shift check after midnight counts towards the day the shift started.</p>
+        <h3>Weather</h3>
+        ${S.data.weather ? `<label class="toggle" for="sWx">Get the weather and heat forecast automatically (Open-Meteo, every 30 minutes)<input type="checkbox" id="sWx" ${s.weatherAuto ? "checked" : ""}></label>
+        <div class="two"><div class="field"><label for="sLat">Site latitude</label><input type="number" id="sLat" step="0.0001" min="-90" max="90" value="${s.siteLat}"></div><div class="field"><label for="sLon">Site longitude</label><input type="number" id="sLon" step="0.0001" min="-180" max="180" value="${s.siteLon}"></div></div>
+        <p class="tiny">${esc(weatherLine())} Berri Gas Plant is about 26.96, 49.595. The free Open-Meteo service is for non-commercial use; for production, IT can set WEATHER_API_KEY for its commercial service. The server needs internet access to api.open-meteo.com.</p>` : '<p class="tiny">Automatic weather is not available here; supervisors enter the conditions on the Heat tab.</p>'}
         <h3>Camera consent notice</h3><p class="tiny">Shown to each technician before their first camera scan. Have it approved by data privacy and legal.</p>
         <div class="field"><label for="cEn">English</label><textarea id="cEn" maxlength="1500">${esc(s.consentText)}</textarea></div>
         <div class="field"><label for="cAr">Arabic</label><textarea id="cAr" maxlength="1500" dir="rtl" lang="ar">${esc(s.consentTextAr)}</textarea></div>
@@ -598,10 +622,11 @@
       const next = Object.assign({}, settings(), {
         ready: +$("#sReady").value, caution: +$("#sCaution").value, weights: Object.fromEntries(C.AREA_KEYS.map((k) => [k, +$("#w_" + k).value])),
         supervisorSeesDetail: $("#sDetail").checked, alertOnCheckIn: $("#sAlert").checked, retentionDays: +$("#sKeep").value,
-        scanSeconds: +$("#sScan").value, site: $("#sSite").value.trim(), team: $("#sTeam").value.trim(), timezone: $("#sTz").value.trim(),
+        scanSeconds: +$("#sScan").value, pulseMethod: $("#sPulse").value, site: $("#sSite").value.trim(), team: $("#sTeam").value.trim(), timezone: $("#sTz").value.trim(),
         shiftStarts: { day: $("#sDay").value, night: $("#sNight").value }, consentText: $("#cEn").value.trim(), consentTextAr: $("#cAr").value.trim(),
         heatPlans: [0, 1, 2, 3, 4].map((i) => $("#plan" + i).value.trim()),
       });
+      if ($("#sWx")) { next.weatherAuto = $("#sWx").checked; next.siteLat = +$("#sLat").value; next.siteLon = +$("#sLon").value; }
       if ($("#sEmails")) { next.alertEmails = $("#sEmails").value.split(/[\s,;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean); next.emailOnCheckIn = $("#sEmail").checked; }
       const err = C.settingsError(next);
       if (err) { $("#setErr").textContent = err; return; }
@@ -667,9 +692,12 @@
     const base = C.baselineFor(t, s), rc = S.A.recheckFor(c);
     let head;
     if (!c) head = `<div class="row" style="gap:12px">${pill("none")}<span class="small muted">No check recorded today</span></div>`;
-    else head = `<div class="row" style="gap:16px">${!red ? ring(c.total, COL[c.status], 92, c.total) : ""}<div style="display:flex;flex-direction:column;gap:6px">${pill(c.status)}<span class="small muted">${c.recheckOf ? "Recheck" : "Checked"} ${fmtTime(c.time)} by ${esc(c.by || "")}${c.pending ? " · waiting to upload" : ""}</span>${c.note ? `<span class="small"><b>Note:</b> ${esc(c.note)}</span>` : ""}${c.src === "none" ? `<span class="small">No face scan: ${esc(c.scanReason || "")}</span>` : ""}</div></div>`;
+    else head = `<div class="row" style="gap:16px">${!red ? ring(c.total, COL[c.status], 92, c.total) : ""}<div style="display:flex;flex-direction:column;gap:6px">${pill(c.status)}<span class="small muted">${c.recheckOf ? "Recheck" : "Checked"} ${fmtTime(c.time)} by ${esc(c.by || "")}${c.pending ? " · waiting to upload" : ""}</span>${c.note ? `<span class="small"><b>Note:</b> ${esc(c.note)}</span>` : ""}${c.src === "none" ? `<span class="small">No pulse reading: ${esc(c.scanReason || "")}</span>` : ""}</div></div>`;
     const detail = !c ? "" : red ? `<div class="card"><h3>Areas needing attention</h3><p>${esc((c.weakAreas || []).join(", ") || "None")}</p><p class="tiny">Scores are hidden by compliance settings.</p></div>`
-      : `<div class="card"><h3>Today's areas</h3>${areaMeters(c)}${c.src === "camera" ? `<p class="tiny">Pulse ${c.pulse} bpm${isNum(c.resp) ? `, breathing ${c.resp} /min` : ""} from the camera (${esc(c.quality)} signal). Unvalidated estimates.</p>` : c.src === "sim" ? '<p class="tiny">Body signals came from a simulated scan.</p>' : c.src === "none" ? '<p class="tiny">Checked without the face scan; the score uses the other four areas.</p>' : ""}</div>`;
+      : `<div class="card"><h3>Today's areas</h3>${areaMeters(c)}${c.src === "camera" ? `<p class="tiny">Pulse ${c.pulse} bpm${isNum(c.resp) ? `, breathing ${c.resp} /min` : ""} from the face scan (${esc(c.quality)} signal). Unvalidated estimates.</p>`
+        : c.src === "finger" ? `<p class="tiny">Pulse ${c.pulse} bpm from the finger scan (${esc(c.quality)} signal).</p>`
+        : c.src === "oximeter" ? `<p class="tiny">Pulse ${c.pulse} bpm${isNum(c.spo2) ? `, oxygen ${c.spo2}%` : ""} from a pulse oximeter.</p>`
+        : c.src === "sim" ? '<p class="tiny">Body signals came from a simulated scan.</p>' : c.src === "none" ? '<p class="tiny">Checked without a pulse reading; the score uses the other four areas.</p>' : ""}</div>`;
     const trend = red ? `<div class="dotrow" aria-label="Status by day">${S.A.techSeries(t.id, days).map((p) => `<span title="${esc(C.fmtDay(p.day))}: ${C.STATUS[p.status]}" style="background:${COL[p.status]}"></span>`).join("")}</div><p class="tiny">Status by day, oldest first.</p>`
       : lineChart(S.A.techSeries(t.id, days).map((p) => ({ label: C.fmtDay(p.day), v: p.v })), { aria: `Readiness of ${t.name} over 14 days` });
     app.innerHTML = `<div class="screen"><div class="subbar"><button class="iconbtn" data-act="back">Back</button><b style="flex:1">${esc(t.name)}</b></div>
@@ -727,7 +755,7 @@
     const title = t ? `Technician report: ${t.name}` : `${R.n === 7 ? "Weekly" : "Monthly"} team report`;
     const period = `${C.fmtDay(P.from, { year: "numeric" })} to ${C.fmtDay(P.to, { year: "numeric" })}`;
     const tiles = [[`${P.checked}/${P.possible}`, `Checks done (${pct}%)`], [isNum(P.avg) ? P.avg : "–", "Average readiness"], [P.status.good, "Ready"], [P.status.warn, "Caution"],
-      [P.status.crit, "Check in"], [P.rechecks, "Rechecks"], [P.noScan, "Without face scan"], [P.actions, "Actions logged"]];
+      [P.status.crit, "Check in"], [P.rechecks, "Rechecks"], [P.noScan, "Without a pulse reading"], [P.actions, "Actions logged"]];
     let body = `<div class="rep-head"><div class="row">${LOGO()}<div><h1>${esc(title)}</h1><p class="small muted">${esc(s.site)} · ${esc(s.team)} · ${esc(period)}</p></div></div></div>
       <div class="tiles rep-tiles">${tiles.map(([v, l]) => `<div class="tile"><b class="num">${esc(v)}</b><span class="tiny">${esc(l)}</span></div>`).join("")}</div>
       <div class="card"><h3>Average readiness by day</h3>${lineChart(P.series.map((x) => ({ label: C.fmtDay(x.day), v: x.v })), { aria: "Average readiness by day" })}</div>
@@ -756,7 +784,7 @@
   function periodText() {
     const r = reportHtml(), P = r.P, s = settings();
     const L = [`ShiftReady ${r.title}`, `${s.site}, ${s.team}`, r.period, "", `Checks done: ${P.checked} of ${P.possible}`, `Average readiness: ${isNum(P.avg) ? P.avg : "n/a"}`,
-      `Ready ${P.status.good}, Caution ${P.status.warn}, Check in ${P.status.crit}`, `Rechecks: ${P.rechecks}. Without face scan: ${P.noScan}. Actions logged: ${P.actions}.`, "", "Average score by area:"];
+      `Ready ${P.status.good}, Caution ${P.status.warn}, Check in ${P.status.crit}`, `Rechecks: ${P.rechecks}. Without a pulse reading: ${P.noScan}. Actions logged: ${P.actions}.`, "", "Average score by area:"];
     C.AREA_KEYS.forEach((k) => L.push(`- ${C.AREA_NAMES[k]}: ${isNum(P.areas[k]) ? P.areas[k] : "n/a"}`));
     if (Object.keys(P.byAction).length) { L.push("", "Actions:"); Object.entries(P.byAction).forEach(([k, v]) => L.push(`- ${k}: ${v}`)); }
     L.push("", "Scores are a screening aid for a conversation, not a medical assessment.");
@@ -769,10 +797,11 @@
 
   /* ------------------------------------------------------------------ help */
   const helpSections = () => [
-    ["Running a check (supervisor)", `<ol><li>Open <b>Check</b>, pick the technician and tap <b>Start check</b>. Rechecks that are due are listed at the top.</li><li>The first time, read the <b>camera consent</b> notice with the technician and record their answer. If they say no, the check carries on without the face scan.</li><li><b>Face scan</b>: good, even light on the face, no window behind, phone held still, ${settings().scanSeconds} seconds. If it cannot be done, tap <b>Continue without the face scan</b> and choose why.</li><li>Hand the phone over for the <b>reaction test</b> (five taps), then go through the <b>hydration and heat</b> questions together.</li><li>Read the <b>result</b>, choose the action and tap <b>Save check</b>. A Check in result means the technician does not start until you have spoken with them.</li></ol><p>The technician can tap <b>عربي</b> at the top of the check to switch the screens to Arabic.</p>`],
+    ["Running a check (supervisor)", `<ol><li>Open <b>Check</b>, pick the technician and tap <b>Start check</b>. Rechecks that are due are listed at the top.</li><li><b>Pulse</b>: choose <b>Finger</b> (fingertip over the back camera and flash, ${settings().scanSeconds} seconds), <b>Oximeter</b> (type the reading) or <b>Face</b> (experimental; the first time, read the camera consent notice with the technician and record their answer). If no pulse can be taken, tap <b>Continue without a pulse reading</b> and choose why.</li><li>Hand the phone over for the <b>reaction test</b> (five taps), then go through the <b>hydration and heat</b> questions together.</li><li>Read the <b>result</b>, choose the action and tap <b>Save check</b>. A Check in result means the technician does not start until you have spoken with them.</li></ol><p>The technician can tap <b>عربي</b> at the top of the check to switch the screens to Arabic.</p>`],
     ["Rechecks", "<p>The actions <b>Hydrate and recheck in 30 minutes</b> and <b>Rest break in a cooled shelter, then recheck</b> set a recheck time. It shows on the Team, Check and Actions tabs and turns into <b>overdue</b> when the time passes. Tap <b>Recheck</b> to run it; the new result replaces the earlier one for the day.</p>"],
     ["Shifts", "<p>Each technician belongs to the day or night shift. The Team, Check and Actions tabs show one shift at a time; switch with the buttons at the top. A night-shift check after midnight counts towards the day the shift started.</p>"],
     ["No signal on site", "<p>A check saved without a connection is kept on the phone and uploads by itself when the signal returns; the bar at the top shows how many are waiting. Do not sign out while checks are waiting.</p>"],
+    ["Taking the pulse", "<ul><li><b>Finger on camera</b> (most reliable on a phone): rest the fingertip lightly over the back camera and the flash, without pressing, and keep hand and phone still on a surface for 10 seconds. The flash turns on by itself on most Android phones; on an iPhone, use good light behind the finger.</li><li><b>Pulse oximeter</b>: clip it on a finger, wait for a steady number (about 20 seconds) and type the pulse and the oxygen level (SpO2). An oxygen level below 92% gives a Check in result.</li><li><b>Face scan</b> is experimental and depends heavily on light; use it only when the other two are not possible.</li><li>If no pulse can be taken, choose <b>Continue without a pulse reading</b> and give the reason.</li></ul>"],
     ["Camera tips", "<ul><li>Face lit from the front by daylight or a bright lamp; avoid strong shade or a bright window behind.</li><li>Remove sunglasses; a hard hat is fine if the face is clear.</li><li>Keep head and phone still and do not talk during the scan.</li><li>If the scan is refused, try again in better light. After two tries, continue without the face scan.</li></ul>"],
     ["Compliance tasks", "<ul><li><b>People</b>: add technicians one by one or import a CSV, set their shift, deactivate leavers; add ShiftReady users and reset their PINs.</li><li><b>Settings</b>: thresholds and weights, scan length, shifts, the consent notice in English and Arabic, alert addresses, the heat work and rest plan, retention.</li><li><b>Overview</b>: daily figures, findings, and weekly or monthly team reports. Each technician record has a 30-day report.</li><li>Exports and the audit log are at the bottom of Settings.</li></ul>"],
     ["Privacy", "<p>Video never leaves the phone and is never stored. Only the resulting numbers and answers are saved, for the retention period set by compliance. Alerts carry no scores or readings. Compliance can hide scores from supervisors, who then see only the status and the areas needing attention.</p>"],
@@ -782,7 +811,7 @@
   function openHelp() {
     S.helpFrom = { screen: S.screen, tab: S.tab };
     S.screen = "help";
-    const order = S.user && S.user.role === "compliance" ? [5, 0, 1, 2, 3, 4, 6, 7, 8] : [0, 1, 2, 3, 4, 6, 7, 8, 5];
+    const order = S.user && S.user.role === "compliance" ? [6, 0, 4, 1, 2, 3, 5, 7, 8, 9] : [0, 4, 1, 2, 3, 5, 7, 8, 9, 6];
     app.innerHTML = `<div class="screen"><div class="subbar"><button class="iconbtn" data-act="helpBack">Back</button><b style="flex:1">Help and user guide</b></div>
       <div class="view help">${(() => { const H = helpSections(); return order.map((i, k) => `<details class="card" ${k === 0 ? "open" : ""}><summary><b>${esc(H[i][0])}</b></summary>${H[i][1]}</details>`).join(""); })()}
       <p class="tiny">ShiftReady ${esc((S.info && S.info.version) || "")}. For access or PIN problems, contact the compliance team.</p></div></div>`;
@@ -807,7 +836,7 @@
     const techId = id || ($("#chkTech") && $("#chkTech").value);
     if (!techId) return;
     const t = techById(techId);
-    S.flow = { techId, step: t && !t.consent ? 0 : 1, recheckOf: recheckOf || null, scan: null, pvt: null, answers: null, preview: null, clientId: uid(), lang: S.lang };
+    S.flow = { techId, step: 1, method: null, recheckOf: recheckOf || null, scan: null, pvt: null, answers: null, preview: null, clientId: uid(), lang: S.lang };
     S.screen = "flow"; renderStep();
     loadScripts(["face-api.js", "models.js"]).catch(() => {});      // warm up while the supervisor reads the screen
   }
@@ -825,29 +854,53 @@
         <button class="btn block" data-act="flowConsent" data-v="declined">${esc(L("consentDecline"))}</button>`);
     } else if (f.step === 1) {
       const declined = t.consent && t.consent.status === "declined";
-      if (declined && !f.scan) f.scan = { src: "none", reason: "Technician declined the camera" };
       const live = API.caps.liveCamera && SRCamera.canLive, secs = s.scanSeconds;
-      app.innerHTML = flowShell(`<h2>${esc(L("scanTitle"))}</h2>
-        ${declined ? `<div class="banner info"><span>${esc(L("declined"))}</span></div>` : `
-        <div class="scanbox" id="scanbox"><svg id="scanGuide" viewBox="0 0 120 150" aria-hidden="true"><ellipse cx="60" cy="72" rx="40" ry="54"/><path d="M8 20V8h12M100 8h12v12M112 130v12h-12M20 142H8v-12"/></svg>
-          <video id="camVideo" playsinline muted hidden></video><canvas id="camOverlay" hidden></canvas><span class="src" id="scanSrc">${esc(L("camOff"))}</span><div class="scanline"></div><div class="scanprog"><div id="scanProg"></div></div></div>
-        <p class="small" id="camStatus" aria-live="polite">${esc(L("scanHelp", { s: secs }))}</p>
-        <div class="row">${live ? `<button class="btn primary block" data-act="scanLive">${esc(L("startScan"))}</button>` : ""}<label class="btn${live ? "" : " primary"} block" for="camFile" tabindex="0">${esc(L("recordClip"))}</label></div>
-        <input type="file" id="camFile" accept="video/*" capture="user" class="vh" aria-label="${esc(L("recordClip"))}">
-        ${!live ? `<p class="tiny">${esc(L(API.kind === "claude" ? "clipHelpDemo" : "clipHelpHttp", { s: secs }))}</p>` : ""}
-        <div class="readings" id="readings"></div>
+      if (!f.method) f.method = s.pulseMethod === "face" && declined ? "finger" : (s.pulseMethod || "finger");
+      const m = f.method;
+      const tabs = `<div class="seg methods" role="tablist" aria-label="${esc(L("pulseHow"))}">${[["finger", L("mFinger")], ["oximeter", L("mOxi")], ["face", L("mFace")]].map(([k, l]) => `<button role="tab" data-act="method" data-v="${k}" aria-selected="${m === k}">${esc(l)}</button>`).join("")}</div>`;
+      let body = "";
+      if (m === "finger") {
+        body = `<div class="scanbox finger" id="scanbox"><div class="fingerart" id="scanGuide" aria-hidden="true"><svg viewBox="0 0 120 120"><rect x="34" y="8" width="52" height="104" rx="12"/><circle cx="52" cy="30" r="10"/><circle cx="72" cy="28" r="4"/><path d="M44 118V64c0-6 4-10 9-10s9 4 9 10v-8c0-5 4-8 8-8s8 3 8 8v62"/></svg></div>
+            <video id="camVideo" playsinline muted hidden></video><span class="src" id="scanSrc">${esc(L("camOff"))}</span><div class="scanprog"><div id="scanProg"></div></div></div>
+          <p class="small" id="camStatus" aria-live="polite">${esc(L("fingerHelp", { s: secs }))}</p>
+          ${live ? `<button class="btn primary block" data-act="scanFinger">${esc(L("startFinger"))}</button>`
+            : `<label class="btn primary block" for="camFile" tabindex="0">${esc(L("recordFinger"))}</label><input type="file" id="camFile" accept="video/*" capture="environment" class="vh" aria-label="${esc(L("recordFinger"))}"><p class="tiny">${esc(L("fingerClipHelp", { s: secs }))}</p>`}
+          <div class="readings" id="readings"></div>`;
+      } else if (m === "oximeter") {
+        const sc = f.scan && f.scan.src === "oximeter" ? f.scan : {};
+        body = `<div class="card"><p class="small">${esc(L("oxiHelp"))}</p><div class="two">
+            <div class="field"><label for="oxP">${esc(L("oxiPulse"))}</label><input type="number" id="oxP" inputmode="numeric" min="30" max="220" value="${isNum(sc.pulse) ? sc.pulse : ""}"></div>
+            <div class="field"><label for="oxS">${esc(L("oxiSpo2"))}</label><input type="number" id="oxS" inputmode="numeric" min="70" max="100" value="${isNum(sc.spo2) ? sc.spo2 : ""}"></div></div>
+            <div class="err" id="oxErr"></div><button class="btn primary block" data-act="useOximeter">${esc(L("oxiUse"))}</button></div>
+          <div class="readings" id="readings"></div>`;
+      } else if (!t.consent) {
+        body = `<div class="card"><h3>${esc(L("consentTitle"))}</h3><p>${esc(f.lang === "ar" ? s.consentTextAr : s.consentText)}</p><p class="tiny">${esc(L("consentNote"))}</p></div>
+          <button class="btn primary block" data-act="flowConsent" data-v="given">${esc(L("consentAgree"))}</button>
+          <button class="btn block" data-act="flowConsent" data-v="declined">${esc(L("consentDecline"))}</button>`;
+      } else if (declined) {
+        body = `<div class="banner info"><span>${esc(L("declinedFace"))}</span></div>`;
+      } else {
+        body = `<p class="tiny">${esc(L("faceExperimental"))}</p>
+          <div class="scanbox" id="scanbox"><svg id="scanGuide" viewBox="0 0 120 150" aria-hidden="true"><ellipse cx="60" cy="72" rx="40" ry="54"/><path d="M8 20V8h12M100 8h12v12M112 130v12h-12M20 142H8v-12"/></svg>
+            <video id="camVideo" playsinline muted hidden></video><canvas id="camOverlay" hidden></canvas><span class="src" id="scanSrc">${esc(L("camOff"))}</span><div class="scanline"></div><div class="scanprog"><div id="scanProg"></div></div></div>
+          <p class="small" id="camStatus" aria-live="polite">${esc(L("scanHelp", { s: secs }))}</p>
+          <div class="row">${live ? `<button class="btn primary block" data-act="scanLive">${esc(L("startScan"))}</button>` : ""}<label class="btn${live ? "" : " primary"} block" for="camFile" tabindex="0">${esc(L("recordClip"))}</label></div>
+          <input type="file" id="camFile" accept="video/*" capture="user" class="vh" aria-label="${esc(L("recordClip"))}">
+          ${!live ? `<p class="tiny">${esc(L(API.kind === "claude" ? "clipHelpDemo" : "clipHelpHttp", { s: secs }))}</p>` : ""}
+          <div class="readings" id="readings"></div>
+          ${API.kind === "claude" ? `<details><summary>${esc(L("useSim"))}</summary><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
+            <div class="seg" role="radiogroup" aria-label="Demo profile">${["rested", "tired", "heat"].map((v, i) => `<input type="radio" name="profile" id="pf-${v}" value="${v}" ${i === 0 ? "checked" : ""}><label for="pf-${v}">${esc(L("profiles")[v])}</label>`).join("")}</div>
+            <button class="btn block" data-act="scanSim">${esc(L("simGo"))}</button></div></details>` : ""}
+          <p class="tiny">${esc(L("videoNote"))}</p>`;
+      }
+      app.innerHTML = flowShell(`<h2>${esc(L("pulseTitle"))}</h2>${tabs}${body}
         <details id="noScanBox"${f.scan && f.scan.src === "none" ? " open" : ""}><summary>${esc(L("noScan"))}</summary><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
           <div class="field"><label for="nsReason">${esc(L("noScanReason"))}</label><select id="nsReason">${C.NO_SCAN_REASONS.map((r) => `<option value="${esc(r)}" ${f.scan && f.scan.reason === r ? "selected" : ""}>${esc(L("reasons")[r])}</option>`).join("")}</select></div>
           <button class="btn block" data-act="noScan">${esc(L("noScanGo"))}</button></div></details>
-        ${API.kind === "claude" ? `<details><summary>${esc(L("useSim"))}</summary><div style="display:flex;flex-direction:column;gap:10px;margin-top:10px">
-          <div class="seg" role="radiogroup" aria-label="Demo profile">${["rested", "tired", "heat"].map((v, i) => `<input type="radio" name="profile" id="pf-${v}" value="${v}" ${i === 0 ? "checked" : ""}><label for="pf-${v}">${esc(L("profiles")[v])}</label>`).join("")}</div>
-          <button class="btn block" data-act="scanSim">${esc(L("simGo"))}</button></div></details>` : ""}
-        <p class="tiny">${esc(L("videoNote"))}</p>`}
-        <button class="btn primary block" data-act="toStep" data-v="2" id="scanNext" ${f.scan ? "" : "disabled"}>${esc(L("nextReaction"))}</button>`);
-      if (!declined) {
-        renderReadings();
-        $("#camFile").addEventListener("change", (e) => { const file = e.target.files[0]; e.target.value = ""; if (file) runScan("file", file); });
-      }
+        <button class="btn primary block" data-act="toStep" data-v="2" id="scanNext" ${f.scan && f.scan.src !== "none" ? "" : "disabled"}>${esc(L("nextReaction"))}</button>`);
+      renderReadings();
+      const cf = $("#camFile");
+      if (cf) cf.addEventListener("change", (e) => { const file = e.target.files[0]; e.target.value = ""; if (!file) return; if (f.method === "finger") runFinger("file", file); else runScan("file", file); });
     } else if (f.step === 2) {
       f.rx = { rts: [], falseStarts: 0, phase: "idle", t0: 0, timer: null };
       app.innerHTML = flowShell(`<h2>${esc(L("reactionTitle"))}</h2><p class="muted small">${esc(L("reactionHelp"))}</p>
@@ -885,11 +938,43 @@
   function renderReadings() {
     const el = $("#readings"); if (!el) return;
     const sc = S.flow.scan, t = techById(S.flow.techId), base = C.baselineFor(t, settings()), word = L(t && isNum(t.basePulse) ? "baseline" : "reference");
-    if (sc && sc.src === "none") { el.innerHTML = `<div class="reading" style="grid-column:1/-1"><span class="tiny">${esc(L("signal"))}</span><b style="font-size:16px">${esc(L("notScanned"))}</b><span class="tiny">${esc(L("reasons")[sc.reason] || "")}</span></div>`; return; }
-    const cam = sc && sc.src === "camera";
+    if (!sc) { el.innerHTML = ""; return; }
+    const cell = (label, v, unit, note) => `<div class="reading ${isNum(v) ? "" : "wait"}"><span class="tiny">${esc(label)}</span><b class="num">${isNum(v) ? v : "–"} <span class="small muted" style="font-family:var(--body);font-weight:400">${isNum(v) ? unit : ""}</span></b><span class="tiny">${esc(note)}</span></div>`;
+    if (sc.src === "none") { el.innerHTML = `<div class="reading" style="grid-column:1/-1"><span class="tiny">${esc(L("signal"))}</span><b style="font-size:16px">${esc(L("notScanned"))}</b><span class="tiny">${esc(L("reasons")[sc.reason] || "")}</span></div>`; return; }
+    if (sc.src === "oximeter") { el.innerHTML = cell(L("pulse"), sc.pulse, "bpm", `${word} ${base.pulse}`) + cell(L("oxygen"), sc.spo2, "%", isNum(sc.spo2) ? (sc.spo2 >= 95 ? L("oxNormal") : L("oxLow")) : L("notMeasured")); return; }
+    if (sc.src === "finger") { el.innerHTML = cell(L("pulse"), sc.pulse, "bpm", `${word} ${base.pulse}`) + `<div class="reading"><span class="tiny">${esc(L("signal"))}</span><b style="font-size:16px">${esc(sc.quality)}</b><span class="tiny">${esc(L("fingerMeasured"))}</span></div>`; return; }
+    const cam = sc.src === "camera";
     const R = [["pulse", L("pulse"), "bpm", `${word} ${base.pulse}`], ["resp", L("breathing"), "/min", `${word} ${base.resp}`], ["perclos", L("eyes"), "%", L("approx")], ["blink", L("blink"), "/min", L("approx")]];
-    el.innerHTML = R.map(([k, l, u, note]) => { const v = sc ? sc[k] : null, has = isNum(v); return `<div class="reading ${has ? "" : "wait"}"><span class="tiny">${esc(l)}</span><b class="num">${has ? v : "–"} <span class="small muted" style="font-family:var(--body);font-weight:400">${has ? u : ""}</span></b><span class="tiny">${sc ? esc(has ? note : (k === "pulse" ? L("notMeasured") : L("needsLonger"))) : ""}</span></div>`; }).join("")
-      + (sc ? `<div class="reading" style="grid-column:1/-1"><span class="tiny">${esc(L("signal"))}</span><b style="font-size:16px">${esc(sc.quality)}${cam ? "" : esc(L("notAMeasure"))}</b><span class="tiny">${esc(cam ? L("noHrv") : L("simValues"))}</span></div>` : "");
+    el.innerHTML = R.map(([k, l, u, note]) => cell(l, sc[k], u, isNum(sc[k]) ? note : (k === "pulse" ? L("notMeasured") : L("needsLonger")))).join("")
+      + `<div class="reading" style="grid-column:1/-1"><span class="tiny">${esc(L("signal"))}</span><b style="font-size:16px">${esc(sc.quality)}${cam ? "" : esc(L("notAMeasure"))}</b><span class="tiny">${esc(cam ? L("noHrv") : L("simValues"))}</span></div>`;
+  }
+
+  async function runFinger(mode, file) {
+    const f = S.flow, video = $("#camVideo"), status = (x) => { const el = $("#camStatus"); if (el) el.textContent = x; };
+    f.scan = null; renderReadings(); $("#scanNext").disabled = true;
+    $("#scanGuide").style.display = "none"; video.hidden = false; $("#scanbox").classList.add("scanning");
+    $("#scanSrc").textContent = L(mode === "live" ? "live" : "clip");
+    f.cam = true;
+    const onProg = (frac, on, left, hint) => {
+      const p = $("#scanProg"); if (p) p.style.width = frac * 100 + "%";
+      status(hint === "nofinger" ? L("placeFinger") : hint === "longer" ? L("holdLonger", { n: left }) : L("fingerOn", { n: left }));
+    };
+    const judge = (samples) => C.analyseFinger(samples).pulse !== null;
+    let res;
+    try {
+      res = mode === "live"
+        ? await SRCamera.startFinger(video, settings().scanSeconds, onProg, { maxSecs: settings().scanSeconds + 10, judge, covered: C.fingerCovered, onTorch: (on) => { f.torch = on; if (!on) toast(L("noTorch"), 6000); } })
+        : await SRCamera.startFingerFile(file, video, onProg, { covered: C.fingerCovered });
+    } catch (e) { status(e.code === "nofinger" ? L("noFinger") : e.message); SRCamera.stop(video); f.cam = false; resetScanBox(); return; }
+    SRCamera.stop(video); f.cam = false; resetScanBox();
+    if (!res || S.flow !== f || f.step !== 1 || f.method !== "finger") return;
+    const r = C.analyseFinger(res.samples);
+    const detail = `${isNum(r.fps) ? Math.round(r.fps) : 0} fps · ${res.samples.length} samples · signal ${r.snr ? r.snr.toFixed(1) : "0"}${res.torch === false ? " · no torch" : ""}`;
+    if (r.pulse === null) { status(L("scanBad", { why: (L("why") || {})[r.why] || r.why }) + " (" + detail + ")"); return; }
+    f.scan = { src: "finger", pulse: r.pulse, resp: null, hrv: null, perclos: null, blink: null, quality: r.quality };
+    $("#scanSrc").textContent = L("scanDone");
+    status(L("fingerDone", { q: r.quality.toLowerCase() }));
+    renderReadings(); $("#scanNext").disabled = false;
   }
 
   async function runScan(mode, file) {
@@ -902,16 +987,20 @@
     f.cam = true;
     const onProg = (frac, face, left, hint) => {
       const p = $("#scanProg"); if (p) p.style.width = frac * 100 + "%";
-      status(hint === "dark" ? L("tooDark") : face && hint === "far" ? L("moveCloser", { n: left }) : face ? L("faceFound", { n: left }) : L("lookFace"));
+      status(hint === "longer" ? L("holdLonger", { n: left }) : hint === "dark" ? L("tooDark") : face && hint === "far" ? L("moveCloser", { n: left }) : face ? L("faceFound", { n: left }) : L("lookFace"));
     };
     let res;
     try {
-      res = mode === "live" ? await SRCamera.startLive(video, canvas, settings().scanSeconds, onProg) : await SRCamera.startFile(file, video, canvas, onProg);
+      // A weak reading at the set length keeps the scan going for up to 10 more seconds.
+      const judge = (samples) => C.analyse(samples).pulse !== null;
+      res = mode === "live" ? await SRCamera.startLive(video, canvas, settings().scanSeconds, onProg, { maxSecs: settings().scanSeconds + 10, judge })
+        : await SRCamera.startFile(file, video, canvas, onProg);
     } catch (e) { status(e.code === "noface" ? L("noFace") : e.message); SRCamera.stop(video); f.cam = false; resetScanBox(); const ns = $("#noScanBox"); if (ns && e.code === "noface") ns.open = true; return; }
     SRCamera.stop(video); f.cam = false; resetScanBox();
     if (!res || S.flow !== f || f.step !== 1) return;
     const r = C.analyse(res.samples), eye = C.eyeMetrics(res.ears);
-    if (r.pulse === null) { status(L("scanBad", { why: (L("why") || {})[r.why] || r.why })); const ns = $("#noScanBox"); if (ns) ns.open = true; return; }
+    const detail = `${isNum(r.fps) ? Math.round(r.fps) : 0} fps · ${res.samples.length} samples · signal ${r.snr ? r.snr.toFixed(1) : "0"}`;
+    if (r.pulse === null) { status(L("scanBad", { why: (L("why") || {})[r.why] || r.why }) + " (" + detail + ")"); const ns = $("#noScanBox"); if (ns) ns.open = true; return; }
     f.scan = { src: "camera", pulse: r.pulse, resp: r.resp, hrv: null, perclos: eye.perclos, blink: eye.blink, quality: r.quality };
     $("#scanSrc").textContent = L("scanDone");
     status(L("scanComplete", { fps: Math.round(r.fps), q: r.quality.toLowerCase() }));
@@ -919,7 +1008,7 @@
   }
   function resetScanBox() {
     const v = $("#camVideo"), c = $("#camOverlay"); if (!v) return;
-    v.hidden = true; c.hidden = true; $("#scanGuide").style.display = ""; $("#scanbox").classList.remove("scanning"); $("#scanProg").style.width = "0";
+    v.hidden = true; if (c) c.hidden = true; $("#scanGuide").style.display = ""; $("#scanbox").classList.remove("scanning"); $("#scanProg").style.width = "0";
   }
 
   function padTap() {
@@ -959,7 +1048,8 @@
     const red = redacted();
     const weak = C.PERSONAL.filter((k) => isNum(c[k]) && c[k] < s.ready).map((k) => L("areas")[k]);
     const recs = C.recText(c.recKeys, lang);
-    const srcNote = c.src === "camera" ? L("camNote") : c.src === "none" ? L("noScanNote") : L("simNote");
+    const srcNote = c.src === "camera" ? L("camNote") : c.src === "finger" ? L("fingerNote", { p: c.pulse })
+      : c.src === "oximeter" ? L("oxiNote", { p: c.pulse }) + (isNum(c.spo2) ? " " + L("oxiNoteSpo2", { o: c.spo2 }) : "") : c.src === "none" ? L("noScanNote") : L("simNote");
     const sugg = C.suggestedAction(c.status, c, f.answers);
     app.innerHTML = flowShell(`<div class="card"><div class="row" style="gap:16px">${red ? "" : ring(c.total, COL[c.status], 112, c.total)}<div style="display:flex;flex-direction:column;gap:8px"><p class="label">${esc(t.name)}</p>${pill(c.status, L("status")[c.status])}<p class="small muted">${esc(L("resultLine")[c.status])}</p></div></div></div>
       ${red ? `<div class="card"><h3>${esc(L("attention"))}</h3><p>${esc(weak.join(lang === "ar" ? "، " : ", ") || L("none"))}</p></div>` : `<div class="card">${areaMeters(c, lang)}<p class="tiny">${esc(srcNote)}</p></div>`}
@@ -968,7 +1058,7 @@
       <p class="tiny">${esc(L("disclaimer"))}</p>
       <div class="card supbox" dir="ltr" lang="en"><p class="label">For the supervisor</p><h3>Action to log</h3><select id="resAct" aria-label="Action">${C.ACTIONS.map((a) => `<option ${a === sugg ? "selected" : ""}>${esc(a)}</option>`).join("")}</select>
         <input type="text" id="resNote" maxlength="200" placeholder="Note (optional)" aria-label="Note">
-        ${c.src !== "none" ? `<label class="toggle" for="resBase"><span>Save as this technician's resting baseline<span class="tiny" style="display:block">Only after a calm, rested check${c.src === "camera" ? "" : "; with a simulated scan only the reaction time is saved"}.</span></span><input type="checkbox" id="resBase"></label>` : ""}
+        ${c.src !== "none" ? `<label class="toggle" for="resBase"><span>Save as this technician's resting baseline<span class="tiny" style="display:block">Only after a calm, rested check${c.src === "sim" ? "; with a simulated scan only the reaction time is saved" : ""}.</span></span><input type="checkbox" id="resBase"></label>` : ""}
         <div class="err" id="saveErr"></div>
         <button class="btn primary block" data-act="saveCheck" id="saveBtn">Save check</button></div>`);
   }
@@ -1056,10 +1146,10 @@
       catch (e) {
         busy(el, false);
         if (e.status === 401) { await showLogin("Your session ended. Sign in again."); return; }
-        if (await confirmBox("Consent not recorded", e.message + " Carry on without the face scan?", "Continue without the scan")) { f.scan = { src: "none", reason: "Camera not available" }; f.step = 1; renderStep(); }
+        if (await confirmBox("Consent not recorded", e.message + " Use the finger scan or a pulse oximeter instead?", "Use the finger scan")) { f.method = "finger"; f.step = 1; renderStep(); }
         return;
       }
-      if (v === "declined") f.scan = { src: "none", reason: "Technician declined the camera" };
+      if (v === "declined") f.method = "finger";
       f.step = 1; renderStep();
     },
     consent: async () => { const t = techById(S.detailId); if (await askConsent(t, "en")) { await reload(); renderDetail(); } },
@@ -1070,10 +1160,23 @@
       }
     },
     scanLive: () => runScan("live"),
+    scanFinger: () => runFinger("live"),
+    method: (el) => {
+      const f = S.flow; if (f.cam) { SRCamera.stop($("#camVideo")); f.cam = false; }
+      if (f.method !== el.dataset.v) { f.method = el.dataset.v; if (f.scan && f.scan.src !== "none") f.scan = null; }
+      renderStep();
+    },
+    useOximeter: () => {
+      const p = $("#oxP").value.trim(), o = $("#oxS").value.trim(), pulse = +p, spo2 = o === "" ? null : +o;
+      if (!(Number.isFinite(pulse) && pulse >= 30 && pulse <= 220)) { $("#oxErr").textContent = L("oxiBadPulse"); return; }
+      if (spo2 !== null && !(Number.isFinite(spo2) && spo2 >= 70 && spo2 <= 100)) { $("#oxErr").textContent = L("oxiBadSpo2"); return; }
+      S.flow.scan = { src: "oximeter", pulse: Math.round(pulse), spo2: spo2 === null ? null : Math.round(spo2), resp: null, hrv: null, perclos: null, blink: null, quality: "Pulse oximeter" };
+      $("#oxErr").textContent = ""; renderReadings(); $("#scanNext").disabled = false;
+    },
     scanSim: () => { const p = document.querySelector("input[name=profile]:checked").value; S.flow.scan = C.simulated(p); renderReadings(); $("#camStatus").textContent = L("simulated"); $("#scanNext").disabled = false; },
     noScan: () => {
       if (S.flow.cam) { SRCamera.stop($("#camVideo")); S.flow.cam = false; resetScanBox(); }
-      S.flow.scan = { src: "none", reason: $("#nsReason").value }; S.flow.step = 2; renderStep();
+      S.flow.scan = { src: "none", reason: $("#nsReason").value }; S.flow.step = 2; renderStep();   // straight on to the reaction test
     },
     toStep: (el) => { S.flow.step = +el.dataset.v; renderStep(); },
     toResult: () => {
@@ -1088,6 +1191,11 @@
     chatChip: (el) => chatSend(el.textContent),
     logDays: (el) => { S.logDays = +el.dataset.v; renderTab(); },
     anDays: (el) => { S.anDays = +el.dataset.v; renderTab(); },
+    refreshWeather: (el) => guard(async () => {
+      busy(el, true, "Updating…");
+      try { const r = await API.refreshWeather(); await reload(); toast(r.weather && r.weather.error ? "Weather update failed: " + r.weather.error : "Weather updated."); renderTab(); }
+      finally { busy(el, false); }
+    }),
     saveConditions: () => guard(async () => {
       const t = +$("#hT").value, r = +$("#hR").value;
       await API.saveHeat({ siteTemp: t, siteRH: r }); await reload(); toast("New checks will start with these conditions."); renderTab();

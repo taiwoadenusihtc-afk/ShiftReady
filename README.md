@@ -1,4 +1,4 @@
-# ShiftReady 2.2 — server package
+# ShiftReady 2.4 — server package
 
 Pre-shift readiness checks for the **Berri Gas Plant project technician team**.
 One Node.js service holds the API, the database and the phone app. Supervisors open it in the
@@ -58,12 +58,21 @@ or face data are uploaded or stored anywhere.
   (lost phone, PIN may be known). Changing a PIN signs out the person's other devices.
 
 **The check**
-- 10-second face scan (pulse), reaction test, hydration and heat questions, result with advice.
-- **Camera consent**: before a technician's first camera scan, the supervisor reads the consent notice
+- **Three ways to take the pulse**, chosen per check (compliance sets the default):
+  - **Finger on camera** (default): the fingertip covers the phone's back camera and flash for 10 seconds; the
+    flash turns on by itself where the browser allows it (Chrome and Samsung Internet on Android). The light
+    through the finger carries a far stronger pulse signal than the face, so this is the most reliable phone method.
+  - **Pulse oximeter**: the supervisor types the pulse and, optionally, the oxygen level (SpO2). An oxygen level
+    below 95% lowers the body-signals score and below 92% gives a Check in result with advice to see the clinic.
+  - **Face scan** (experimental): 10 seconds facing the front camera; works only in good, even light.
+  - A weak finger or face reading at 10 seconds keeps scanning for up to 10 more seconds; a reading that is still
+    weak is refused rather than guessed, with the frame rate and signal strength shown.
+- Reaction test, hydration and heat questions, result with advice.
+- **Camera consent** (face scan only): before a technician's first face scan, the supervisor reads the consent notice
   (English and Arabic, editable by compliance) and records the answer. A technician who declines is
-  checked without the camera; the server refuses a camera scan for them.
-- **Without the face scan**: when the camera is declined, unavailable or the scan fails, the check goes
-  ahead with a recorded reason; the score re-weights the other four areas.
+  checked with the finger scan or an oximeter instead; the server refuses a face scan for them.
+- **Without a pulse reading**: when no method works, the check goes ahead with a recorded reason; the score
+  re-weights the other four areas.
 - **Rechecks**: "Hydrate and recheck in 30 minutes" and "Rest break in a cooled shelter, then recheck"
   set a recheck time, shown as due and then overdue on the Team, Check and Actions tabs. The recheck is
   linked to the first check and its result replaces it for the day.
@@ -85,6 +94,20 @@ or face data are uploaded or stored anywhere.
 - Audit log of sign-ins, PIN and user changes, settings, roster changes, consent, checks, actions,
   alerts, exports, backups and deletions. CSV exports of checks, actions, technicians, users and audit
   (protected against spreadsheet formula injection).
+
+**Automatic weather and heat forecast** (new in 2.4)
+- Every 30 minutes the server fetches the site temperature, humidity and a 12-hour forecast from
+  Open-Meteo (open-meteo.com) for the site location (Berri Gas Plant: 26.96, 49.595 by default).
+- The Heat tab shows the heat index now, the forecast for the next hours with its peak, and when the
+  weather was last updated; "Update now" fetches it at once. Checks use the live temperature and humidity.
+- The Team tab shows a banner when the forecast heat index will reach Extreme caution or worse.
+- If the weather cannot be fetched, the last good values stay and the Heat tab says so; typed values
+  still work. Compliance can switch automatic weather off or change the location in Settings.
+- Free Open-Meteo use is for non-commercial use and needs the attribution shown in the app (CC BY 4.0).
+  For production use at Aramco, IT should take an Open-Meteo commercial plan and set `WEATHER_API_KEY`,
+  or keep automatic weather off. The server needs outbound HTTPS to `api.open-meteo.com`
+  (or `customer-api.open-meteo.com` with a key).
+- Forecasts can be wrong; the site thermometer and the plant heat stress procedure take priority.
 
 **Administration**
 - **Roster import** from a CSV file (`name, badge, shift`), with a preview; duplicates are skipped.
@@ -203,6 +226,7 @@ Make a backup first (section 6).
 | `INITIAL_SUPERVISOR_PIN` | random | PIN of user ID `supervisor` on the very first start only |
 | `TEST_MODE` | – | `true` for a throwaway test copy: example data on every fresh start, starting PINs need no change. Never with real data |
 | `RESET_COMPLIANCE_PIN` | – | Recovery: sets a temporary PIN for user ID `compliance` at start-up. Remove it straight after use |
+| `WEATHER_API_KEY` | – | Open-Meteo commercial API key. Without it the free non-commercial service is used. Set to `none` on hosts that insist on a value |
 | `SMTP_HOST`, `SMTP_FROM` | – | Mail relay and sender address; e-mail alerts are on when both are set |
 | `SMTP_PORT` | `587` | Mail relay port |
 | `SMTP_SECURE` | on for port 465 | `true` for TLS from the start (465), `false` for STARTTLS or plain |
@@ -257,19 +281,26 @@ Copy the `backups` folder to the plant backup storage every day (it is inside th
 - Allow the camera when asked. If the camera is blocked, **Record a clip** uses the phone's own
   camera app and analyses the video the same way.
 - The face model (about 2.5 MB) downloads on the first scan and is then kept on the phone.
-- Good light on the face, no strong backlight, phone held still, 10 seconds.
-- A 10-second scan measures pulse only. Breathing, eye closure and blink rate need a scan of 20 seconds or
+- **Finger scan**: rest the fingertip lightly over the back camera and the flash, without pressing; keep hand and
+  phone still, ideally resting on a surface, for 10 seconds. On an iPhone the browser cannot switch the flash on,
+  so use good light behind the finger, or a pulse oximeter.
+- **Face scan**: good light on the face, no strong backlight, phone held still, 10 seconds.
+- A 10-second face scan measures pulse only. Breathing, eye closure and blink rate need a scan of 20 seconds or
   more; compliance can set the scan length (10 to 60 seconds) under Settings.
 
 ---
 
 ## 8. Tested here
 
-- 19 automated tests, 22 with PostgreSQL: the API tests run on both SQLite and PostgreSQL. They cover scoring, the check without a face scan, shift days, roster CSV parsing, heat index,
+- 25 automated tests, 28 with PostgreSQL: the API tests run on both SQLite and PostgreSQL. They cover scoring, the check without a face scan, shift days, roster CSV parsing, heat index,
   camera signal analysis (10-second scans, noise rejection), CSV safety, time zones, and the full API
   (named users and roles, lockout, PIN resets, deactivation, signing out devices, consent, rechecks,
   privacy redaction, duplicate protection, import, alerts, exports, session expiry, purge), the upgrade
-  of a 2.1 database, nightly backups, and alert delivery to a real SMTP conversation.
+  of a 2.1 database, nightly backups, alert delivery to a real SMTP conversation, finger and oximeter pulse,
+  and the weather service (forecast parsing, saving, failure handling, the off switch) with a stand-in for Open-Meteo.
+- Weather screens checked in a phone-sized browser with forecast data and with the service unreachable.
+  The live Open-Meteo service itself could not be reached from the test machine; its documented response
+  format was used. After deploying, open Heat and check it says "Live weather from Open-Meteo, updated …".
 - A browser run of the whole app on a phone-sized screen against the real server and a local mail
   server: first sign-ins, example data, CSV import with a duplicate skipped, adding a user, alert
   settings and a test e-mail, a backup, weekly and technician reports, the help guide, a new supervisor's
@@ -315,6 +346,7 @@ All under `/api`. Every change needs the header `X-ShiftReady: 1` and the sessio
 | `GET /users`, `POST /users`, `PATCH /users/:id`, `POST /users/:id/pin` | compliance | Manage users |
 | `GET /data?days=` | signed in | Settings, technicians, checks, actions, current shift |
 | `PUT /settings` | compliance | Scoring, privacy, retention, shifts, consent text, alert addresses, heat plans |
+| `POST /weather/refresh` | signed in | Fetch the weather now (compliance at any time; supervisors at most once every 10 minutes while it is working) |
 | `PUT /heat` | both | Today's conditions and the hourly outlook |
 | `POST /technicians`, `POST /technicians/import`, `PATCH /technicians/:id` | compliance | Add, import, edit, deactivate, clear baseline |
 | `POST /technicians/:id/consent` | both | Record camera consent (`given` or `declined`) |

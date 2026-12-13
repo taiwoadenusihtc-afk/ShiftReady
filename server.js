@@ -10,6 +10,7 @@ const { Store } = require("./src/store.js");
 const { createApp, VERSION } = require("./src/app.js");
 const { createAlerts } = require("./src/alerts.js");
 const { createBackups } = require("./src/backups.js");
+const { createWeather } = require("./src/weather.js");
 const core = require("./public/core.js");
 
 // Settings left as "", "none", "off", "false" or "-" count as not set (some platforms insist on a value for every variable).
@@ -81,8 +82,10 @@ async function main() {
     hour: Math.max(0, Math.min(23, parseInt(env.BACKUP_HOUR || "2", 10))),
     keep: Math.max(1, Math.min(365, parseInt(env.BACKUP_KEEP || "14", 10))), log,
   });
+  // Automatic weather from Open-Meteo (WEATHER_API_KEY: commercial customer API). Compliance can turn it off in Settings.
+  const weather = createWeather(store, { apiKey: env.WEATHER_API_KEY || "", log });
   const app = createApp(store, {
-    cookieSecure, trustProxy, alerts, backups, log,
+    cookieSecure, trustProxy, alerts, backups, weather, log,
     idleHours: parseFloat(env.SESSION_IDLE_HOURS || "12"), maxHours: parseFloat(env.SESSION_MAX_HOURS || "24"),
   });
   const server = tls
@@ -109,6 +112,7 @@ async function main() {
   housekeeping();
   setInterval(housekeeping, 6 * 3600e3).unref();
   if (backups) { backups.tick(); setInterval(() => backups.tick(), 10 * 60e3).unref(); }
+  weather.refresh(); setInterval(() => weather.refresh(), 30 * 60e3).unref();
 
   for (const sig of ["SIGINT", "SIGTERM"]) {
     process.on(sig, () => { server.close(() => { Promise.resolve(store.close()).finally(() => process.exit(0)); }); setTimeout(() => process.exit(0), 3000).unref(); });
